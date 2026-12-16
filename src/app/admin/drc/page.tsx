@@ -75,7 +75,7 @@ export default function DRCRegistrationsPage() {
     if (
       closing &&
       !confirm(
-        `Close slot booking for "${ev.name}"?\n\nPresidents will no longer be able to book, edit, or cancel slots — they'll be told to contact the Chief Sergeant.`,
+        `Close slot booking for "${ev.name}"?\n\nPresidents and secretaries will no longer be able to book, edit, or cancel slots — they'll be told to contact the Chief Sergeant.`,
       )
     )
       return
@@ -254,7 +254,7 @@ export default function DRCRegistrationsPage() {
                     {selected.booking_closed && (
                       <span className="inline-flex items-center gap-1.5 text-amber-700 font-semibold">
                         <Lock className="w-3.5 h-3.5" />
-                        Booking closed to presidents
+                        Booking closed to clubs
                       </span>
                     )}
                   </div>

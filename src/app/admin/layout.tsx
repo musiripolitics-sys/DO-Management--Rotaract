@@ -18,6 +18,7 @@ import {
   UserCog,
   UserPlus,
   Globe,
+  Trophy,
 } from 'lucide-react'
 import Link from 'next/link'
 import Image from 'next/image'
@@ -32,6 +33,7 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
   // "chief" = chief sergeant (team + scan); "sergeant" = scan only
   const [role, setRole] = useState<'admin' | 'drs' | 'adrs' | 'chief' | 'sergeant' | null>(null)
   const [isSuper, setIsSuper] = useState(false)
+  const [canAwards, setCanAwards] = useState(false)
 
   useEffect(() => {
     fetch('/api/auth/me?t=' + Date.now())
@@ -53,6 +55,7 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
         setAuthorized(true)
         setRole(uiRole)
         setIsSuper(d.role === 'super_admin')
+        setCanAwards(Boolean(d.canAwards))
 
         if (uiRole === 'sergeant' || uiRole === 'chief') {
           // Sergeants: scanner/attendance/DRC + membership approvals.
@@ -81,6 +84,9 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
             pathname.startsWith('/admin/drc') ||
             pathname.startsWith('/admin/attendance')
           if (!allowed) router.replace('/admin/mom')
+        } else if (!d.canAwards && pathname.startsWith('/admin/awards')) {
+          // Awards: super admin + DRR only (ADRR is otherwise a full admin)
+          router.replace('/admin')
         }
       })
       .catch(() => {
@@ -114,6 +120,8 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
     { name: 'MoM', href: '/admin/mom', icon: FileText, roles: ['admin', 'drs', 'adrs'] },
     // Projects = the DRS data dashboard. ADRS deliberately excluded.
     { name: 'Projects', href: '/admin/projects', icon: FolderKanban, roles: ['admin', 'drs'] },
+    // Half-Yearly Awards — super admin + DRR only.
+    { name: 'Awards', href: '/admin/awards', icon: Trophy, roles: canAwards ? ['admin'] : [] },
     { name: 'Teams', href: '/admin/teams', icon: UsersRound, roles: ['admin'] },
     { name: 'My Team', href: '/admin/sergeant-team', icon: Shield, roles: ['chief'] },
     { name: 'DRC', href: '/admin/drc', icon: BookMarked, roles: ['admin', 'drs', 'adrs', 'chief', 'sergeant'] },

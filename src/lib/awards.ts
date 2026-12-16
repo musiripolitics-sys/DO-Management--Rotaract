@@ -1,0 +1,107 @@
+/* ────────────────────────────────────────────────────────────────
+ * Half-Yearly Awards — shared types + nomination-window maths.
+ * Client-safe (no server-only imports). Dates are 'YYYY-MM-DD' and
+ * read in IST; both ends of the window are inclusive.
+ * ────────────────────────────────────────────────────────────── */
+
+import { addMonths, REPORTING_START_MONTH } from '@/lib/projects'
+
+export type AwardStatus = 'upcoming' | 'open' | 'closed'
+
+/** What a club officer sees for one category. */
+export type ClubAwardCategory = {
+  id: string
+  name: string
+  nomination: { project_id: string; project_name: string; nominated_by_name: string | null } | null
+}
+
+export type ClubAwardEvent = {
+  id: string
+  title: string
+  description: string | null
+  opens_on: string
+  closes_on: string
+  half_start: string // 'YYYY-01-01' or 'YYYY-07-01'
+  status: AwardStatus
+  categories: ClubAwardCategory[]
+}
+
+export type AwardProjectOption = {
+  id: string
+  project_name: string
+  report_month: string
+}
+
+export type AdminNomination = {
+  id: string
+  nominated_at: string
+  club_name: string
+  nominated_by_name: string | null
+  project: {
+    project_name: string
+    project_date: string | null
+    avenue: string | null
+    beneficiaries: number | null
+    drive_folder_url: string | null
+  }
+}
+
+export type AdminAwardEvent = Omit<ClubAwardEvent, 'categories'> & {
+  clubCount: number
+  categories: { id: string; name: string; nominations: AdminNomination[] }[]
+}
+
+/** Today's calendar date in IST. */
+export function todayIST(now: Date = new Date()): string {
+  return new Date(now.getTime() + 330 * 60_000).toISOString().slice(0, 10)
+}
+
+export function awardStatus(
+  e: { opens_on: string; closes_on: string },
+  today: string = todayIST(),
+): AwardStatus {
+  if (today < e.opens_on) return 'upcoming'
+  return today > e.closes_on ? 'closed' : 'open'
+}
+
+/** "31 Dec 2026" — formatted without a timezone shift. */
+export function formatAwardDate(date: string): string {
+  return new Date(`${date}T00:00:00Z`).toLocaleDateString('en-IN', {
+    day: 'numeric',
+    month: 'short',
+    year: 'numeric',
+    timeZone: 'UTC',
+  })
+}
+
+/* ── Half-years: Jan–Jun and Jul–Dec, keyed by their first day ──── */
+
+export function halfStartOf(date: string): string {
+  return `${date.slice(0, 4)}-${Number(date.slice(5, 7)) <= 6 ? '01' : '07'}-01`
+}
+
+/** First month after the half-year. */
+export const halfEnd = (halfStart: string): string => addMonths(halfStart, 6)
+
+/** "Jul – Dec 2026" */
+export function halfLabel(halfStart: string): string {
+  return `${halfStart.slice(5, 7) === '01' ? 'Jan – Jun' : 'Jul – Dec'} ${halfStart.slice(0, 4)}`
+}
+
+/** Was a project with this report month done in the half-year? */
+export const inHalf = (reportMonth: string, halfStart: string): boolean =>
+  reportMonth >= halfStart && reportMonth < halfEnd(halfStart)
+
+/** Half-years to offer: next one back to when reporting began. */
+export function halfOptions(today: string = todayIST()): string[] {
+  const out: string[] = []
+  const first = halfStartOf(REPORTING_START_MONTH)
+  for (let h = halfEnd(halfStartOf(today)); h >= first; h = addMonths(h, -6)) out.push(h)
+  return out
+}
+
+export const isDateString = (v: unknown): v is string =>
+  typeof v === 'string' &&
+  /^\d{4}-\d{2}-\d{2}$/.test(v) &&
+  !Number.isNaN(Date.parse(v)) &&
+  new Date(v).toISOString().startsWith(v)

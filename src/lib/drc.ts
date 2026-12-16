@@ -1,7 +1,7 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 
 /* DRC slot-booking lock (events.booking_closed, added by
- * supabase/schema_drc_booking_lock.sql). While closed, presidents cannot
+ * supabase/schema_drc_booking_lock.sql). While closed, club officers cannot
  * create, edit, or cancel a booking for the event — changes go through the
  * Chief Sergeant. Missing column (migration not run) reads as open. */
 

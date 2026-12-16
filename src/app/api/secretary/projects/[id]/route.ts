@@ -96,6 +96,19 @@ export async function DELETE(_req: Request, { params }: Params) {
     }
 
     const supabase = getAdminClient()
+    // Deleting a nominated project would silently drop its award nomination.
+    // (An error here means the awards tables don't exist yet — nothing to guard.)
+    const { data: nominated } = await supabase
+      .from('award_nominations')
+      .select('id')
+      .eq('project_id', id)
+      .limit(1)
+    if (nominated?.length) {
+      return NextResponse.json(
+        { error: 'This project is nominated for an award, so it can’t be deleted. Remove the nomination first.' },
+        { status: 409 },
+      )
+    }
     const { error } = await supabase.from('club_projects').delete().eq('id', id)
     if (error) return NextResponse.json({ error: error.message }, { status: 500 })
     return NextResponse.json({ success: true })

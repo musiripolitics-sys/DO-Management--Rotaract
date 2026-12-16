@@ -199,13 +199,14 @@ export async function sendWelcomeEmail(opts: {
 }
 
 /* ────────────────────────────────────────────────────────────────
- * 2. DRC booking confirmation — sent when a president books or
- *    updates a DRC event booking.
+ * 2. DRC booking confirmation — sent when a club's president or
+ *    secretary books or updates a DRC event booking.
  * ────────────────────────────────────────────────────────────── */
 
 export async function sendBookingConfirmationEmail(opts: {
-  presidentName: string
-  presidentEmail: string
+  officerName: string
+  officerEmail: string
+  officerRole: 'president' | 'secretary'
   eventName: string
   eventDate: string
   eventLocation: string | null
@@ -216,8 +217,9 @@ export async function sendBookingConfirmationEmail(opts: {
   isUpdate?: boolean
 }): Promise<SendResult> {
   const {
-    presidentName,
-    presidentEmail,
+    officerName,
+    officerEmail,
+    officerRole,
     eventName,
     eventDate,
     eventLocation,
@@ -228,6 +230,10 @@ export async function sendBookingConfirmationEmail(opts: {
     isUpdate,
   } = opts
 
+  const portal =
+    officerRole === 'secretary'
+      ? { name: 'Secretary Portal', path: '/secretary' }
+      : { name: 'President Portal', path: '/portal' }
   const verb = isUpdate ? 'updated' : 'confirmed'
 
   const bodyHtml = `
@@ -250,18 +256,18 @@ export async function sendBookingConfirmationEmail(opts: {
       </table>
     </div>
     <p style="margin:0;font-size:13px;line-height:1.55;color:#1A181599;">
-      You can manage or cancel this booking anytime from the President Portal.
+      You can manage or cancel this booking anytime from the ${portal.name}.
     </p>`
 
   return send(
-    presidentEmail,
+    officerEmail,
     `${isUpdate ? 'Booking updated' : 'Booking confirmed'} — ${eventName}`,
     shell({
       preheader: `Your booking for ${eventName} is ${verb}.`,
       title: `Booking ${verb}!`,
-      intro: `Hi ${escapeHtml(presidentName.split(' ')[0])}, your club's booking for the event below is ${verb}.`,
+      intro: `Hi ${escapeHtml(officerName.split(' ')[0])}, your club's booking for the event below is ${verb}.`,
       bodyHtml,
-      cta: { label: 'Manage in President Portal', href: `${APP_URL}/portal` },
+      cta: { label: `Manage in ${portal.name}`, href: `${APP_URL}${portal.path}` },
     }),
   )
 }

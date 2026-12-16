@@ -55,6 +55,8 @@ export const ADMIN_TIER: AccessRole[] = ['super_admin', 'drr', 'adrr']
 export const MOM_TIER: AccessRole[] = [...ADMIN_TIER, 'drs', 'adrs']
 // Monthly club project reports — DRS's data-driven dashboard (NOT ADRS)
 export const PROJECTS_TIER: AccessRole[] = [...ADMIN_TIER, 'drs']
+// Half-Yearly Awards — create events/categories, read nominations (NOT ADRR)
+export const AWARDS_TIER: AccessRole[] = ['super_admin', 'drr']
 // Roles the super admin may assign from the role manager.
 // `super_admin` is env-based and can never be granted to a DB profile.
 export const ASSIGNABLE_ROLES: AccessRole[] = [

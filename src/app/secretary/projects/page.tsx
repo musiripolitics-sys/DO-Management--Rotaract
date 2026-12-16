@@ -72,7 +72,10 @@ export default function SecretaryPortal() {
     if (!confirm(`Delete "${p.project_name}"? This can't be undone.`)) return
     const res = await fetch(`/api/secretary/projects/${p.id}`, { method: 'DELETE' })
     if (res.ok) { toast.success('Project deleted'); load() }
-    else toast.error('Could not delete')
+    else {
+      const d = await res.json().catch(() => ({}))
+      toast.error(d.error || 'Could not delete')
+    }
   }
 
   const handleSignOut = async () => {
@@ -116,8 +119,8 @@ export default function SecretaryPortal() {
           </span>
         </div>
         <div className="flex items-center gap-3">
-          {profile?.role === 'president' && (
-            <a href="/portal" className="text-xs text-white/50 hover:text-white border border-white/10 hover:border-white/30 rounded-full px-3 py-1.5 transition-colors">
+          {profile && (
+            <a href={profile.role === 'president' ? '/portal' : '/secretary'} className="text-xs text-white/50 hover:text-white border border-white/10 hover:border-white/30 rounded-full px-3 py-1.5 transition-colors">
               ← Portal
             </a>
           )}

@@ -1,6 +1,6 @@
 import { NextResponse, type NextRequest } from 'next/server'
 
-const PROTECTED = ['/dashboard', '/portal', '/do-portal', '/admin']
+const PROTECTED = ['/dashboard', '/portal', '/do-portal', '/admin', '/awards']
 
 export async function updateSession(request: NextRequest) {
   const { pathname } = request.nextUrl

@@ -1,36 +1,15 @@
 import { NextResponse } from 'next/server'
-import { createClient } from '@supabase/supabase-js'
 import { sendBookingConfirmationEmail } from '@/lib/email'
-import { getSession } from '@/lib/session'
+import { getAdminClient } from '@/lib/projects-server'
+import { clubBookings, getClubOfficer } from '@/lib/drc-server'
 import { isBookingClosed, BOOKING_CLOSED_MESSAGE } from '@/lib/drc'
-
-function getAdminClient() {
-  const url = process.env.NEXT_PUBLIC_SUPABASE_URL
-  const serviceKey = process.env.SUPABASE_SERVICE_ROLE_KEY
-  if (!url || !serviceKey) throw new Error('Missing SUPABASE_SERVICE_ROLE_KEY')
-  return createClient(url, serviceKey, {
-    auth: { persistSession: false, autoRefreshToken: false },
-  })
-}
-
-async function getPresidentProfile() {
-  const session = await getSession()
-  if (!session || session.role !== 'president' || !session.email) return null
-  const supabase = getAdminClient()
-  const { data: profile } = await supabase
-    .from('profiles')
-    .select('id, full_name, email, designation')
-    .ilike('email', session.email)
-    .maybeSingle()
-  return profile ?? null
-}
 
 type Params = { params: Promise<{ id: string }> }
 
 // ── PATCH: update an existing booking ────────────────────────────────────────
 export async function PATCH(request: Request, { params }: Params) {
   try {
-    const profile = await getPresidentProfile()
+    const profile = await getClubOfficer()
     if (!profile) {
       return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
     }
@@ -51,16 +30,11 @@ export async function PATCH(request: Request, { params }: Params) {
 
     const supabase = getAdminClient()
 
-    // Verify ownership: the booking must belong to this president
-    const { data: existing } = await supabase
-      .from('drc_bookings')
-      .select('id, booked_by, event_id')
-      .eq('id', id)
-      .single()
-
-    if (!existing || existing.booked_by !== profile.id) {
+    // Verify ownership: the booking must belong to this officer's club
+    const [existing] = await clubBookings(profile, { bookingId: id })
+    if (!existing) {
       return NextResponse.json(
-        { error: 'Booking not found or not yours to edit' },
+        { error: "Booking not found or not your club's to edit" },
         { status: 404 },
       )
     }
@@ -99,8 +73,9 @@ export async function PATCH(request: Request, { params }: Params) {
         })} · ${dt.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`
 
         await sendBookingConfirmationEmail({
-          presidentName: profile.full_name ?? 'President',
-          presidentEmail: profile.email,
+          officerName: profile.full_name ?? 'there',
+          officerEmail: profile.email,
+          officerRole: profile.role,
           eventName: event.name,
           eventDate,
           eventLocation: event.location,
@@ -125,7 +100,7 @@ export async function PATCH(request: Request, { params }: Params) {
 // ── DELETE: cancel a booking ────────────────────────────────────────────────
 export async function DELETE(_request: Request, { params }: Params) {
   try {
-    const profile = await getPresidentProfile()
+    const profile = await getClubOfficer()
     if (!profile) {
       return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
     }
@@ -133,16 +108,11 @@ export async function DELETE(_request: Request, { params }: Params) {
     const { id } = await params
     const supabase = getAdminClient()
 
-    // Verify ownership
-    const { data: existing } = await supabase
-      .from('drc_bookings')
-      .select('id, booked_by, event_id')
-      .eq('id', id)
-      .single()
-
-    if (!existing || existing.booked_by !== profile.id) {
+    // Verify ownership (either club officer may cancel)
+    const [existing] = await clubBookings(profile, { bookingId: id })
+    if (!existing) {
       return NextResponse.json(
-        { error: 'Booking not found or not yours to cancel' },
+        { error: "Booking not found or not your club's to cancel" },
         { status: 404 },
       )
     }

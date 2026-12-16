@@ -1,33 +1,8 @@
 import { NextResponse } from 'next/server'
-import { createClient } from '@supabase/supabase-js'
 import { sendBookingConfirmationEmail } from '@/lib/email'
-import { getSession } from '@/lib/session'
+import { getAdminClient } from '@/lib/projects-server'
+import { clubBookings, getClubOfficer } from '@/lib/drc-server'
 import { isBookingClosed, BOOKING_CLOSED_MESSAGE } from '@/lib/drc'
-
-function getAdminClient() {
-  const url = process.env.NEXT_PUBLIC_SUPABASE_URL
-  const serviceKey = process.env.SUPABASE_SERVICE_ROLE_KEY
-  if (!url || !serviceKey) throw new Error('Missing SUPABASE_SERVICE_ROLE_KEY')
-  return createClient(url, serviceKey, {
-    auth: { persistSession: false, autoRefreshToken: false },
-  })
-}
-
-async function getPresidentProfile() {
-  const session = await getSession()
-  if (!session || session.role !== 'president' || !session.email) return null
-
-  const supabase = getAdminClient()
-  const { data: profile } = await supabase
-    .from('profiles')
-    .select('id, full_name, email, phone_number, designation, clubs:club_id(name)')
-    .ilike('email', session.email)
-    .maybeSingle()
-
-  if (!profile) return null
-  const c = Array.isArray(profile.clubs) ? profile.clubs[0] : profile.clubs
-  return { ...profile, club_name: (c as { name?: string } | null)?.name ?? null }
-}
 
 /* events.booking_closed arrives with schema_drc_booking_lock.sql — select
  * it when present, treat every event as open when the column is missing. */
@@ -64,19 +39,16 @@ async function getChiefContact(supabase: ReturnType<typeof getAdminClient>) {
 
 export async function GET() {
   try {
-    const profile = await getPresidentProfile()
+    const profile = await getClubOfficer()
     if (!profile) {
       return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
     }
 
     const supabase = getAdminClient()
 
-    const [eventsRes, bookingsRes, chiefContact] = await Promise.all([
+    const [eventsRes, bookings, chiefContact] = await Promise.all([
       fetchDrcEvents(supabase),
-      supabase
-        .from('drc_bookings')
-        .select('id, event_id, club_name, attendee_count, contact_name, contact_phone, notes, created_at')
-        .eq('booked_by', profile.id),
+      clubBookings(profile),
       getChiefContact(supabase),
     ])
 
@@ -84,16 +56,10 @@ export async function GET() {
       return NextResponse.json({ error: eventsRes.error.message }, { status: 500 })
     }
 
-    const bookingsByEvent = Object.fromEntries(
-      (bookingsRes.data ?? []).map((b) => [b.event_id, b])
-    )
-    const bookedIds = new Set(Object.keys(bookingsByEvent))
-
-    const events = (eventsRes.data ?? []).map((e) => ({
-      ...e,
-      booked: bookedIds.has(e.id),
-      booking: bookingsByEvent[e.id] ?? null,
-    }))
+    const events = (eventsRes.data ?? []).map((e) => {
+      const booking = bookings.find((b) => b.event_id === e.id) ?? null
+      return { ...e, booked: booking !== null, booking }
+    })
 
     return NextResponse.json({ events, profile, chiefContact })
   } catch (error: unknown) {
@@ -106,7 +72,7 @@ export async function GET() {
 
 export async function POST(request: Request) {
   try {
-    const profile = await getPresidentProfile()
+    const profile = await getClubOfficer()
     if (!profile) {
       return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
     }
@@ -135,6 +101,17 @@ export async function POST(request: Request) {
 
     if (await isBookingClosed(supabase, event_id)) {
       return NextResponse.json({ error: BOOKING_CLOSED_MESSAGE }, { status: 403 })
+    }
+
+    // One booking per club — the President or Secretary may already have made it.
+    const [existing] = await clubBookings(profile, { eventId: event_id })
+    if (existing) {
+      return NextResponse.json(
+        {
+          error: `Your club is already booked for this event${existing.booked_by_name ? ` (by ${existing.booked_by_name})` : ''}. Refresh to manage the booking.`,
+        },
+        { status: 409 },
+      )
     }
 
     const { data, error } = await supabase
@@ -166,8 +143,9 @@ export async function POST(request: Request) {
       })} · ${dt.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`
 
       await sendBookingConfirmationEmail({
-        presidentName: profile.full_name ?? 'President',
-        presidentEmail: profile.email,
+        officerName: profile.full_name ?? 'there',
+        officerEmail: profile.email,
+        officerRole: profile.role,
         eventName: event.name,
         eventDate,
         eventLocation: event.location,

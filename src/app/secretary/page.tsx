@@ -14,12 +14,14 @@ import {
   FolderOpen,
   LogOut,
 } from 'lucide-react'
+import DrcBookings from '@/components/DrcBookings'
+import AwardsCard from '@/components/AwardsCard'
 import { activeReportMonth, deadlineState, DEADLINE_LABEL, periodLabel, type ClubProject } from '@/lib/projects'
 
 /* ────────────────────────────────────────────────────────────────
  * Secretary landing — mirrors the president portal: identity pass
- * (QR) and club info first; the project-report flow lives behind
- * the "Upload projects" button at /secretary/projects.
+ * (QR) and club info first, then reports (/secretary/projects),
+ * awards (/awards), and DRC slot booking.
  * ────────────────────────────────────────────────────────────── */
 
 type Profile = {
@@ -208,6 +210,10 @@ export default function SecretaryHome() {
             Opens your club&apos;s report book — add, edit, and review this month&apos;s projects there.
           </p>
         </section>
+
+        <AwardsCard />
+
+        <DrcBookings />
       </main>
     </div>
   )
