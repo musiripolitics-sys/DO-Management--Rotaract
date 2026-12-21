@@ -17,7 +17,7 @@ export async function GET() {
            award_nominations(id, nominated_at, preference,
              clubs:club_id(name),
              nominator:nominated_by(full_name),
-             project:project_id(project_name, project_date, avenue, beneficiaries, drive_folder_url)))`,
+             project:project_id(*)))`,
       )
       .order('closes_on', { ascending: false })
       .order('sort_order', { referencedTable: 'award_categories' })

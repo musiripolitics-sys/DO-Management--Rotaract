@@ -1,8 +1,8 @@
 'use client'
 
 import { useEffect, useState } from 'react'
-import { FolderOpen, Loader2, Pencil, Plus, Trash2, Trophy, X } from 'lucide-react'
-import { PROJECT_AVENUES } from '@/lib/projects'
+import { ChevronDown, ExternalLink, FolderOpen, Loader2, Pencil, Plus, Trash2, Trophy, X } from 'lucide-react'
+import { PROJECT_AVENUES, periodLabel } from '@/lib/projects'
 import { toast } from 'sonner'
 import {
   formatAwardDate,
@@ -11,6 +11,7 @@ import {
   halfStartOf,
   todayIST,
   type AdminAwardEvent,
+  type AdminNomination,
   type AwardStatus,
 } from '@/lib/awards'
 
@@ -95,7 +96,7 @@ export default function AdminAwardsPage() {
         <div>
           <h1 className="text-2xl lg:text-3xl font-extrabold tracking-tight">Half-Yearly Awards</h1>
           <p className="text-sm text-[#1A1815]/60 mt-1 max-w-xl">
-            Presidents and secretaries nominate one club project per category while nominations are open.
+            Presidents and secretaries nominate a 1st and 2nd preference project per category while nominations are open. Open a nomination to see the full project report.
           </p>
         </div>
         {events && form === null && (
@@ -416,41 +417,7 @@ function EventCard({
           {c.nominations.length > 0 && (
             <ul className="mt-3 space-y-2">
               {c.nominations.map((n) => (
-                <li key={n.id} className="flex items-center justify-between gap-3 rounded-xl bg-[#FAFAF9] px-4 py-3 text-sm">
-                  <div className="min-w-0">
-                    <p className="font-medium">
-                      {n.project.project_name}{' '}
-                      <span
-                        className={`align-middle text-xs font-semibold px-2 py-0.5 rounded-full ${
-                          n.preference === 1 ? 'bg-[#F2A410]/15 text-[#9B6A00]' : 'bg-[#1A1815]/6 text-[#1A1815]/65'
-                        }`}
-                      >
-                        {n.preference === 1 ? '1st' : '2nd'}
-                      </span>
-                    </p>
-                    <p className="text-[#1A1815]/60 mt-0.5">
-                      {[
-                        n.club_name,
-                        n.project.avenue,
-                        n.project.project_date && formatAwardDate(n.project.project_date),
-                        n.project.beneficiaries != null && `${n.project.beneficiaries} served`,
-                        n.nominated_by_name && `nominated by ${n.nominated_by_name}`,
-                      ]
-                        .filter(Boolean)
-                        .join(' · ')}
-                    </p>
-                  </div>
-                  {n.project.drive_folder_url && (
-                    <a
-                      href={n.project.drive_folder_url}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="shrink-0 inline-flex items-center gap-1.5 text-xs font-medium text-[#1A468F] hover:underline"
-                    >
-                      <FolderOpen className="w-3.5 h-3.5" /> Photos
-                    </a>
-                  )}
-                </li>
+                <NominationCard key={n.id} n={n} />
               ))}
             </ul>
           )}
@@ -492,5 +459,115 @@ function EventCard({
         </button>
       </form>
     </section>
+  )
+}
+
+/** One nominated project: a summary row that opens to the full report. */
+function NominationCard({ n }: { n: AdminNomination }) {
+  const p = n.project
+  // Links come from club input — only open real web addresses.
+  const web = (u?: string | null) => (u && /^https?:\/\//i.test(u) ? u : null)
+  const photos = web(p.drive_folder_url)
+  const social = web(p.social_media_url)
+  const dates = [p.project_date, p.end_date && p.end_date !== p.project_date ? p.end_date : null]
+    .filter((d): d is string => !!d)
+    .map(formatAwardDate)
+    .join(' – ')
+  const facts: [string, string | number | null | undefined][] = [
+    ['Club', n.club_name],
+    ['Avenue', p.avenue],
+    ['Date', dates || null],
+    ['Reported for', p.report_month ? periodLabel(p.report_month) : null],
+    ['Venue', p.venue],
+    ['Group', p.group_no],
+    ['Beneficiaries', p.beneficiaries],
+    ['Volunteers', p.volunteers],
+    ['Man-hours', p.man_hours],
+    ['Chairperson', p.chairperson_name],
+    ['Project secretary', p.secretary_name],
+    ['Joint project with', p.is_joint_project ? p.joint_partner || 'Yes' : null],
+    ['Areas of focus', p.areas_of_focus?.length ? p.areas_of_focus.join(', ') : null],
+    ['Nominated by', n.nominated_by_name],
+  ]
+
+  return (
+    <li className="rounded-xl bg-[#FAFAF9] border border-[#1A1815]/6 text-sm">
+      <details className="group">
+        <summary className="flex items-center gap-3 px-4 py-3 cursor-pointer list-none [&::-webkit-details-marker]:hidden">
+          <div className="min-w-0 flex-1">
+            <p className="font-medium">
+              {p.project_name}{' '}
+              <span
+                className={`align-middle text-xs font-semibold px-2 py-0.5 rounded-full ${
+                  n.preference === 1 ? 'bg-[#F2A410]/15 text-[#9B6A00]' : 'bg-[#1A1815]/6 text-[#1A1815]/65'
+                }`}
+              >
+                {n.preference === 1 ? '1st' : '2nd'}
+              </span>
+            </p>
+            <p className="text-[#1A1815]/60 mt-0.5 truncate">
+              {[n.club_name, p.avenue, p.project_date && formatAwardDate(p.project_date)].filter(Boolean).join(' · ')}
+            </p>
+          </div>
+          <span className="shrink-0 inline-flex items-center gap-1 text-xs font-semibold text-[#6D28D9]">
+            <span className="group-open:hidden">Details</span>
+            <span className="hidden group-open:inline">Hide</span>
+            <ChevronDown className="w-4 h-4 transition-transform group-open:rotate-180" />
+          </span>
+        </summary>
+
+        <div className="border-t border-[#1A1815]/8 px-4 py-4 space-y-4">
+          {p.description && (
+            <div>
+              <h4 className="text-xs font-semibold uppercase tracking-wide text-[#1A1815]/55">Description</h4>
+              <p className="mt-1 whitespace-pre-line leading-relaxed">{p.description}</p>
+            </div>
+          )}
+          {p.outcome && (
+            <div>
+              <h4 className="text-xs font-semibold uppercase tracking-wide text-[#1A1815]/55">Outcome</h4>
+              <p className="mt-1 whitespace-pre-line leading-relaxed">{p.outcome}</p>
+            </div>
+          )}
+          {!p.description && !p.outcome && (
+            <p className="text-[#1A1815]/55">The club didn&apos;t add a description or outcome.</p>
+          )}
+          <dl className="grid grid-cols-1 sm:grid-cols-2 gap-x-6 gap-y-2">
+            {facts
+              .filter(([, v]) => v !== null && v !== undefined && v !== '')
+              .map(([label, v]) => (
+                <div key={label} className="flex gap-2">
+                  <dt className="text-[#1A1815]/55 shrink-0 w-32">{label}</dt>
+                  <dd className="font-medium min-w-0 break-words">{v}</dd>
+                </div>
+              ))}
+          </dl>
+          {(photos || social) && (
+            <div className="flex flex-wrap gap-2">
+              {photos && (
+                <a
+                  href={photos}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#1A468F] border border-[#1A468F]/25 hover:bg-[#1A468F]/5 rounded-lg px-3 py-2"
+                >
+                  <FolderOpen className="w-3.5 h-3.5" /> Photos folder
+                </a>
+              )}
+              {social && (
+                <a
+                  href={social}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#1A468F] border border-[#1A468F]/25 hover:bg-[#1A468F]/5 rounded-lg px-3 py-2"
+                >
+                  <ExternalLink className="w-3.5 h-3.5" /> Social media post
+                </a>
+              )}
+            </div>
+          )}
+        </div>
+      </details>
+    </li>
   )
 }

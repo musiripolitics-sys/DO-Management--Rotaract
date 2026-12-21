@@ -4,7 +4,7 @@
  * read in IST; both ends of the window are inclusive.
  * ────────────────────────────────────────────────────────────── */
 
-import { addMonths, PROJECT_AVENUES, REPORTING_START_MONTH } from '@/lib/projects'
+import { addMonths, PROJECT_AVENUES, REPORTING_START_MONTH, type ClubProject } from '@/lib/projects'
 
 export type AwardStatus = 'upcoming' | 'open' | 'closed'
 
@@ -52,13 +52,8 @@ export type AdminNomination = {
   preference: Preference
   club_name: string
   nominated_by_name: string | null
-  project: {
-    project_name: string
-    project_date: string | null
-    avenue: string | null
-    beneficiaries: number | null
-    drive_folder_url: string | null
-  }
+  /** The full project report (older reports may lack the newer fields). */
+  project: Partial<ClubProject> & { project_name: string }
 }
 
 export type AdminAwardEvent = Omit<ClubAwardEvent, 'categories'> & {
