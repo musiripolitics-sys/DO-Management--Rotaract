@@ -4,8 +4,8 @@
 -- Needs: schema_clubs.sql, schema_secretary_projects.sql
 --
 -- The super admin / DRR create an awards event with categories and a
--- nomination window. Each club's President or Secretary picks ONE of
--- the club's projects reported for that half-year, per category, until
+-- nomination window. Each club's President or Secretary picks up to TWO
+-- (1st and 2nd preference) of the club's projects reported for that half-year, per category, until
 -- the closing date.
 -- ═══════════════════════════════════════════════════════════════
 
@@ -49,10 +49,32 @@ CREATE TABLE IF NOT EXISTS public.award_nominations (
   category_id  UUID NOT NULL REFERENCES public.award_categories(id) ON DELETE CASCADE,
   club_id      UUID NOT NULL REFERENCES public.clubs(id) ON DELETE CASCADE,
   project_id   UUID NOT NULL REFERENCES public.club_projects(id) ON DELETE CASCADE,
+  preference   SMALLINT NOT NULL DEFAULT 1,   -- 1st or 2nd choice
   nominated_by UUID REFERENCES public.profiles(id) ON DELETE SET NULL,
-  nominated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
-  UNIQUE (category_id, club_id)   -- one project per club per category
+  nominated_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
+
+-- Each club nominates up to two projects per category: preference 1 and 2.
+-- Also upgrades tables made by an earlier version of this file, which
+-- allowed a single nomination per club per category.
+ALTER TABLE public.award_nominations ADD COLUMN IF NOT EXISTS preference SMALLINT NOT NULL DEFAULT 1;
+ALTER TABLE public.award_nominations DROP CONSTRAINT IF EXISTS award_nominations_category_id_club_id_key;
+DO $$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'award_nominations_preference_check') THEN
+    ALTER TABLE public.award_nominations
+      ADD CONSTRAINT award_nominations_preference_check CHECK (preference IN (1, 2));
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'award_nominations_one_per_preference') THEN
+    ALTER TABLE public.award_nominations
+      ADD CONSTRAINT award_nominations_one_per_preference UNIQUE (category_id, club_id, preference);
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'award_nominations_project_once') THEN
+    ALTER TABLE public.award_nominations
+      ADD CONSTRAINT award_nominations_project_once UNIQUE (category_id, club_id, project_id);
+  END IF;
+END $$;
+
 CREATE INDEX IF NOT EXISTS idx_award_nominations_club    ON public.award_nominations(club_id);
 CREATE INDEX IF NOT EXISTS idx_award_nominations_project ON public.award_nominations(project_id);
 

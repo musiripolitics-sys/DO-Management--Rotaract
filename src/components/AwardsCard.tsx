@@ -21,7 +21,7 @@ export default function AwardsCard() {
   const open = events.filter((e) => e.status === 'open')
   const upcoming = events.filter((e) => e.status === 'upcoming').at(-1)
   const categories = open.flatMap((e) => e.categories)
-  const done = categories.filter((c) => c.nomination).length
+  const done = categories.filter((c) => c.nominations.length > 0).length
   // Events arrive latest-closing first, so the last open one closes soonest.
   const next = open.at(-1)
 

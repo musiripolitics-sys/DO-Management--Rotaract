@@ -14,6 +14,9 @@ import {
   type AwardProjectOption,
   type AwardStatus,
   type ClubAwardCategory,
+  type Preference,
+  PREFERENCES,
+  preferenceLabel,
   type ClubAwardEvent,
 } from '@/lib/awards'
 
@@ -75,17 +78,19 @@ export default function AwardsPage() {
     load()
   }, [])
 
-  const nominate = async (category: ClubAwardCategory, projectId: string | null) => {
-    setSaving(category.id)
+  const nominate = async (category: ClubAwardCategory, preference: Preference, projectId: string | null) => {
+    setSaving(`${category.id}:${preference}`)
     try {
       const res = await fetch('/api/awards', {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ category_id: category.id, project_id: projectId }),
+        body: JSON.stringify({ category_id: category.id, preference, project_id: projectId }),
       })
       const d = await res.json()
       if (!res.ok) throw new Error(d.error || 'Could not save nomination')
-      toast.success(projectId ? `Nominated for ${category.name}` : 'Nomination removed')
+      toast.success(
+        projectId ? `${preferenceLabel(preference)} saved for ${category.name}` : 'Nomination removed',
+      )
     } catch (e) {
       toast.error(e instanceof Error ? e.message : 'Could not save nomination')
     }
@@ -129,7 +134,7 @@ export default function AwardsPage() {
         <div>
           <h1 className="text-3xl font-extrabold tracking-tight">Half-Yearly Awards</h1>
           <p className="text-white/50 mt-2 text-sm">
-            Choose one {profile.club_name ?? 'club'} project for each category. You can change a choice until
+            Choose a 1st and 2nd preference {profile.club_name ?? 'club'} project for each category. You can change a choice until
             nominations close.
           </p>
         </div>
@@ -170,60 +175,72 @@ export default function AwardsPage() {
                 {e.categories.map((c) => {
                   const options = c.avenue ? eligibleByMonth(projects, e.half_start, c.avenue) : months
                   return (
-                  <li key={c.id} className="p-6 grid sm:grid-cols-2 gap-x-6 gap-y-3 sm:items-center">
+                  <li key={c.id} className="p-6 space-y-3">
                     <div className="min-w-0">
-                      <label htmlFor={c.id} className="font-semibold">
-                        {c.name}
-                      </label>
-                      {c.avenue && (
-                        <p className="text-xs text-white/55 mt-1">Only {c.avenue} projects</p>
-                      )}
-                      {e.status === 'open' && c.avenue && options.length === 0 && !c.nomination && (
+                      <h3 className="font-semibold">{c.name}</h3>
+                      {c.avenue && <p className="text-xs text-white/55 mt-1">Only {c.avenue} projects</p>}
+                      {e.status === 'open' && c.avenue && options.length === 0 && c.nominations.length === 0 && (
                         <p className="text-xs text-amber-200 mt-1">
                           No {c.avenue} projects from {halfLabel(e.half_start)}. Set the avenue on a project to list it here.
                         </p>
                       )}
-                      {c.nomination && (
-                        <p className="text-xs text-emerald-300/90 mt-1 flex items-center gap-1.5">
-                          <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
-                          Nominated{c.nomination.nominated_by_name ? ` by ${c.nomination.nominated_by_name}` : ''}
-                        </p>
-                      )}
                     </div>
-                    {e.status === 'open' ? (
-                      <div className="relative">
-                        <select
-                          id={c.id}
-                          value={c.nomination?.project_id ?? ''}
-                          disabled={saving !== null || (options.length === 0 && !c.nomination)}
-                          onChange={(ev) => nominate(c, ev.target.value || null)}
-                          className="w-full bg-[#15151b] border border-white/15 rounded-xl px-3 py-2.5 text-sm text-white focus:outline-none focus:ring-2 focus:ring-[#6D28D9]/60 disabled:opacity-50"
-                        >
-                          <option value="">{c.nomination ? 'Remove nomination' : 'Select a project'}</option>
-                          {/* Keep showing a pick whose report was later moved to another month. */}
-                          {c.nomination &&
-                            !options.some(([, list]) => list.some((p) => p.id === c.nomination?.project_id)) && (
-                              <option value={c.nomination.project_id}>{c.nomination.project_name}</option>
-                            )}
-                          {options.map(([month, list]) => (
-                            <optgroup key={month} label={periodLabel(month)}>
-                              {list.map((p) => (
-                                <option key={p.id} value={p.id}>
-                                  {p.project_name}
+                    {PREFERENCES.map((pref) => {
+                      const pick = c.nominations.find((n) => n.preference === pref)
+                      const otherId = c.nominations.find((n) => n.preference !== pref)?.project_id
+                      const id = `${c.id}-${pref}`
+                      const waiting = pref === 2 && !c.nominations.some((n) => n.preference === 1)
+                      return (
+                        <div key={pref} className="grid sm:grid-cols-[10rem_1fr] gap-x-4 gap-y-1.5 sm:items-center">
+                          <label htmlFor={id} className="text-sm text-white/70">
+                            {preferenceLabel(pref)}
+                          </label>
+                          {e.status === 'open' ? (
+                            <div className="relative">
+                              <select
+                                id={id}
+                                value={pick?.project_id ?? ''}
+                                disabled={saving !== null || waiting || (options.length === 0 && !pick)}
+                                onChange={(ev) => nominate(c, pref, ev.target.value || null)}
+                                className="w-full bg-[#15151b] border border-white/15 rounded-xl px-3 py-2.5 text-sm text-white focus:outline-none focus:ring-2 focus:ring-[#6D28D9]/60 disabled:opacity-50"
+                              >
+                                <option value="">
+                                  {pick ? 'Remove nomination' : waiting ? 'Choose the 1st preference first' : 'Select a project'}
                                 </option>
-                              ))}
-                            </optgroup>
-                          ))}
-                        </select>
-                        {saving === c.id && (
-                          <Loader2 className="absolute right-8 top-3 w-4 h-4 text-white/60 animate-spin" />
-                        )}
-                      </div>
-                    ) : (
-                      <p className="text-sm text-white/60">
-                        {c.nomination?.project_name ?? (e.status === 'closed' ? 'Not nominated' : 'Not open yet')}
-                      </p>
-                    )}
+                                {/* Keep showing a pick whose report was later moved to another month. */}
+                                {pick && !options.some(([, list]) => list.some((p) => p.id === pick.project_id)) && (
+                                  <option value={pick.project_id}>{pick.project_name}</option>
+                                )}
+                                {options.map(([month, list]) => (
+                                  <optgroup key={month} label={periodLabel(month)}>
+                                    {list
+                                      .filter((p) => p.id !== otherId)
+                                      .map((p) => (
+                                        <option key={p.id} value={p.id}>
+                                          {p.project_name}
+                                        </option>
+                                      ))}
+                                  </optgroup>
+                                ))}
+                              </select>
+                              {saving === `${c.id}:${pref}` && (
+                                <Loader2 className="absolute right-8 top-3 w-4 h-4 text-white/60 animate-spin" />
+                              )}
+                            </div>
+                          ) : (
+                            <p className="text-sm text-white/60">
+                              {pick?.project_name ?? (e.status === 'closed' ? 'Not nominated' : 'Not open yet')}
+                            </p>
+                          )}
+                          {pick?.nominated_by_name && (
+                            <p className="sm:col-start-2 text-xs text-emerald-300/90 flex items-center gap-1.5">
+                              <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
+                              Nominated by {pick.nominated_by_name}
+                            </p>
+                          )}
+                        </div>
+                      )
+                    })}
                   </li>
                   )
                 })}

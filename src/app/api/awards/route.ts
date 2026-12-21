@@ -1,7 +1,7 @@
 import { NextResponse } from 'next/server'
 import { getAdminClient, requireReporter } from '@/lib/projects-server'
 import { awardsDbError, isUuid, one, serverError } from '@/lib/awards-server'
-import { avenueMatches, awardStatus, formatAwardDate, halfLabel, inHalf, type ClubAwardEvent } from '@/lib/awards'
+import { avenueMatches, awardStatus, formatAwardDate, halfLabel, inHalf, type ClubAwardEvent, type ClubNomination, type Preference } from '@/lib/awards'
 
 // GET — awards events with this club's nominations, plus the club's projects.
 export async function GET() {
@@ -19,7 +19,7 @@ export async function GET() {
         .order('created_at', { referencedTable: 'award_categories' }),
       supabase
         .from('award_nominations')
-        .select('category_id, project_id, project:project_id(project_name), nominator:nominated_by(full_name)')
+        .select('category_id, preference, project_id, project:project_id(project_name), nominator:nominated_by(full_name)')
         .eq('club_id', me.club_id),
       supabase
         .from('club_projects')
@@ -31,7 +31,18 @@ export async function GET() {
     const failed = eventsRes.error ?? nominationsRes.error ?? projectsRes.error
     if (failed) return awardsDbError(failed)
 
-    const mine = new Map((nominationsRes.data ?? []).map((n) => [n.category_id, n]))
+    const mine = new Map<string, ClubNomination[]>()
+    for (const n of nominationsRes.data ?? []) {
+      mine.set(n.category_id, [
+        ...(mine.get(n.category_id) ?? []),
+        {
+          preference: n.preference as Preference,
+          project_id: n.project_id,
+          project_name: one(n.project as { project_name?: string } | null)?.project_name ?? 'Project',
+          nominated_by_name: one(n.nominator as { full_name?: string } | null)?.full_name ?? null,
+        },
+      ])
+    }
     const events: ClubAwardEvent[] = (eventsRes.data ?? []).map((e) => ({
       id: e.id,
       title: e.title,
@@ -40,23 +51,12 @@ export async function GET() {
       closes_on: e.closes_on,
       half_start: e.half_start,
       status: awardStatus(e),
-      categories: e.award_categories.map((c) => {
-        const n = mine.get(c.id)
-        return {
-          id: c.id,
-          name: c.name,
-          avenue: c.avenue,
-          nomination: n
-            ? {
-                project_id: n.project_id,
-                project_name:
-                  one(n.project as { project_name?: string } | null)?.project_name ?? 'Project',
-                nominated_by_name:
-                  one(n.nominator as { full_name?: string } | null)?.full_name ?? null,
-              }
-            : null,
-        }
-      }),
+      categories: e.award_categories.map((c) => ({
+        id: c.id,
+        name: c.name,
+        avenue: c.avenue,
+        nominations: (mine.get(c.id) ?? []).sort((a, b) => a.preference - b.preference),
+      })),
     }))
 
     return NextResponse.json({ profile: me, events, projects: projectsRes.data ?? [] })
@@ -65,14 +65,18 @@ export async function GET() {
   }
 }
 
-// PUT — set (or clear, with project_id: null) the club's pick for a category.
+// PUT — set (or clear, with project_id: null) the club's 1st or 2nd pick for a category.
 export async function PUT(request: Request) {
   try {
     const { profile: me, denied } = await requireReporter()
     if (denied) return NextResponse.json({ error: denied.error }, { status: denied.status })
 
-    const { category_id, project_id } = await request.json()
-    if (!isUuid(category_id) || (project_id !== null && !isUuid(project_id))) {
+    const { category_id, project_id, preference } = await request.json()
+    if (
+      !isUuid(category_id) ||
+      (project_id !== null && !isUuid(project_id)) ||
+      (preference !== 1 && preference !== 2)
+    ) {
       return NextResponse.json({ error: 'Choose a category and a project.' }, { status: 400 })
     }
 
@@ -101,14 +105,38 @@ export async function PUT(request: Request) {
       )
     }
 
+    const { data: picks, error: picksError } = await supabase
+      .from('award_nominations')
+      .select('id, preference, project_id')
+      .eq('category_id', category_id)
+      .eq('club_id', me.club_id)
+    if (picksError) return awardsDbError(picksError)
+    const first = picks?.find((p) => p.preference === 1)
+    const second = picks?.find((p) => p.preference === 2)
+
     if (project_id === null) {
-      const { error } = await supabase
-        .from('award_nominations')
-        .delete()
-        .eq('category_id', category_id)
-        .eq('club_id', me.club_id)
-      if (error) return awardsDbError(error)
+      const removing = preference === 1 ? first : second
+      if (removing) {
+        const { error } = await supabase.from('award_nominations').delete().eq('id', removing.id)
+        if (error) return awardsDbError(error)
+      }
+      // Removing the 1st choice moves the 2nd up, so a 1st always exists.
+      if (preference === 1 && second) {
+        const { error } = await supabase.from('award_nominations').update({ preference: 1 }).eq('id', second.id)
+        if (error) return awardsDbError(error)
+      }
       return NextResponse.json({ success: true })
+    }
+
+    if (preference === 2 && !first) {
+      return NextResponse.json({ error: 'Choose your 1st preference first.' }, { status: 400 })
+    }
+    const other = preference === 1 ? second : first
+    if (other?.project_id === project_id) {
+      return NextResponse.json(
+        { error: 'This project is already your other preference. Pick a different one.' },
+        { status: 400 },
+      )
     }
 
     // Clubs can only nominate their own projects, from the half-year being awarded.
@@ -138,10 +166,11 @@ export async function PUT(request: Request) {
         category_id,
         club_id: me.club_id,
         project_id,
+        preference,
         nominated_by: me.id,
         nominated_at: new Date().toISOString(),
       },
-      { onConflict: 'category_id,club_id' },
+      { onConflict: 'category_id,club_id,preference' },
     )
     if (error) return awardsDbError(error)
     return NextResponse.json({ success: true })

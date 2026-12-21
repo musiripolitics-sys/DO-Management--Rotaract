@@ -8,12 +8,24 @@ import { addMonths, PROJECT_AVENUES, REPORTING_START_MONTH } from '@/lib/project
 
 export type AwardStatus = 'upcoming' | 'open' | 'closed'
 
+export type Preference = 1 | 2
+export const PREFERENCES: Preference[] = [1, 2]
+export const preferenceLabel = (p: Preference) => (p === 1 ? '1st preference' : '2nd preference')
+
+export type ClubNomination = {
+  preference: Preference
+  project_id: string
+  project_name: string
+  nominated_by_name: string | null
+}
+
 /** What a club officer sees for one category. */
 export type ClubAwardCategory = {
   id: string
   name: string
   avenue: string | null // null = any avenue
-  nomination: { project_id: string; project_name: string; nominated_by_name: string | null } | null
+  /** The club's picks, 1st preference first. */
+  nominations: ClubNomination[]
 }
 
 export type ClubAwardEvent = {
@@ -37,6 +49,7 @@ export type AwardProjectOption = {
 export type AdminNomination = {
   id: string
   nominated_at: string
+  preference: Preference
   club_name: string
   nominated_by_name: string | null
   project: {

@@ -14,7 +14,7 @@ export async function GET() {
       .select(
         `id, title, description, opens_on, closes_on, half_start,
          award_categories(id, name, avenue,
-           award_nominations(id, nominated_at,
+           award_nominations(id, nominated_at, preference,
              clubs:club_id(name),
              nominator:nominated_by(full_name),
              project:project_id(project_name, project_date, avenue, beneficiaries, drive_folder_url)))`,
@@ -33,11 +33,12 @@ export async function GET() {
           .map((n) => ({
             id: n.id,
             nominated_at: n.nominated_at,
+            preference: n.preference as AdminNomination['preference'],
             club_name: one(n.clubs as { name?: string } | null)?.name ?? 'Unknown club',
             nominated_by_name: one(n.nominator as { full_name?: string } | null)?.full_name ?? null,
             project: one(n.project as unknown as AdminNomination['project'])!,
           }))
-          .sort((a, b) => a.club_name.localeCompare(b.club_name)),
+          .sort((a, b) => a.club_name.localeCompare(b.club_name) || a.preference - b.preference),
       }))
       return {
         id: e.id,

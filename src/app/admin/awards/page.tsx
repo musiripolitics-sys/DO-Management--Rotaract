@@ -418,7 +418,16 @@ function EventCard({
               {c.nominations.map((n) => (
                 <li key={n.id} className="flex items-center justify-between gap-3 rounded-xl bg-[#FAFAF9] px-4 py-3 text-sm">
                   <div className="min-w-0">
-                    <p className="font-medium">{n.project.project_name}</p>
+                    <p className="font-medium">
+                      {n.project.project_name}{' '}
+                      <span
+                        className={`align-middle text-xs font-semibold px-2 py-0.5 rounded-full ${
+                          n.preference === 1 ? 'bg-[#F2A410]/15 text-[#9B6A00]' : 'bg-[#1A1815]/6 text-[#1A1815]/65'
+                        }`}
+                      >
+                        {n.preference === 1 ? '1st' : '2nd'}
+                      </span>
+                    </p>
                     <p className="text-[#1A1815]/60 mt-0.5">
                       {[
                         n.club_name,
