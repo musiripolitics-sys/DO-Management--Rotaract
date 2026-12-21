@@ -1,26 +1,34 @@
 'use client'
 
-import { useState, useEffect } from 'react'
-import { motion } from 'framer-motion'
-import {
-  CheckCircle2,
-  UserPlus,
-  ChevronRight,
-  LogOut,
-  Crown,
-  Trash2,
-  TriangleAlert,
-  Loader2,
-  ClipboardList,
-  TrendingUp,
-} from 'lucide-react'
-import DrcBookings, { type DrcData } from '@/components/DrcBookings'
-import AwardsCard from '@/components/AwardsCard'
-import { toast } from 'sonner'
+import { useEffect, useState } from 'react'
 import Image from 'next/image'
 import Link from 'next/link'
 import { QRCodeSVG } from 'qrcode.react'
+import { toast } from 'sonner'
+import {
+  BookMarked,
+  CheckCircle2,
+  ChevronRight,
+  ClipboardList,
+  Crown,
+  Loader2,
+  LogOut,
+  QrCode,
+  Trash2,
+  Trophy,
+  UserPlus,
+  type LucideIcon,
+} from 'lucide-react'
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog'
+import DrcBookings, { type DRCEvent, type DrcData } from '@/components/DrcBookings'
 import { activeReportMonth, deadlineState, periodLabel } from '@/lib/projects'
+import { formatAwardDate, type ClubAwardEvent } from '@/lib/awards'
+
+/* ────────────────────────────────────────────────────────────────
+ * President home. Leads with what needs doing (approvals, the month's
+ * report, open awards, unbooked DRC meetings), then one-tap shortcuts.
+ * The identity pass opens in a dialog from the header or shortcuts.
+ * ────────────────────────────────────────────────────────────── */
 
 type Profile = {
   id: string
@@ -31,24 +39,36 @@ type Profile = {
   designation: string
 }
 
+type MembershipRequest = {
+  id: string
+  full_name: string
+  email: string
+  phone_number: string
+  ri_id: string | null
+  created_at: string
+}
+
+type Tone = 'urgent' | 'warn' | 'info'
+type Todo = { key: string; tone: Tone; icon: LucideIcon; title: string; detail: string; action: string; href: string }
+
+const TONE: Record<Tone, string> = {
+  urgent: 'bg-red-500/15 text-red-300 ring-red-500/30',
+  warn: 'bg-amber-500/15 text-amber-300 ring-amber-500/30',
+  info: 'bg-[#6D28D9]/20 text-[#C4B5FD] ring-[#6D28D9]/30',
+}
+
+const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`
+
 export default function PresidentPortal() {
   const [profile, setProfile] = useState<Profile | null>(null)
   const [drc, setDrc] = useState<DrcData | null>(null)
-  const [loading, setLoading] = useState(true)
-  // Club pulse — members + this period's report status (president = secondary reporter)
+  const [drcEvents, setDrcEvents] = useState<DRCEvent[]>([])
   const [pulse, setPulse] = useState<{ memberCount: number; projectCount: number } | null>(null)
-
-  // Membership requests awaiting this president's approval
-  type MembershipRequest = {
-    id: string
-    full_name: string
-    email: string
-    phone_number: string
-    ri_id: string | null
-    created_at: string
-  }
+  const [awards, setAwards] = useState<ClubAwardEvent[]>([])
   const [requests, setRequests] = useState<MembershipRequest[]>([])
   const [actingOn, setActingOn] = useState<string | null>(null)
+  const [passOpen, setPassOpen] = useState(false)
+  const [now] = useState(() => Date.now())
 
   const loadRequests = () =>
     fetch('/api/registrations?status=pending')
@@ -91,35 +111,33 @@ export default function PresidentPortal() {
       }
       setProfile(data.profile)
       setDrc({ profile: data.profile, events: data.events ?? [], chiefContact: data.chiefContact ?? null })
-      setLoading(false)
+      setDrcEvents(data.events ?? [])
 
-      // Non-blocking: club pulse (reports API also serves presidents)
+      // The rest loads in the background; each part simply stays hidden on failure.
       fetch('/api/secretary/projects')
         .then((r) => (r.ok ? r.json() : null))
         .then((d) => {
           if (!d?.profile) return
           const month = d.activeMonth ?? activeReportMonth()
-          const count = (d.projects ?? []).filter(
-            (p: { report_month: string }) => p.report_month === month,
-          ).length
+          const count = (d.projects ?? []).filter((p: { report_month: string }) => p.report_month === month).length
           setPulse({ memberCount: d.memberCount ?? 0, projectCount: count })
         })
         .catch(() => {})
-
-      // Non-blocking: pending membership requests for this club
+      fetch('/api/awards')
+        .then((r) => (r.ok ? r.json() : null))
+        .then((d) => setAwards(d?.events ?? []))
+        .catch(() => {})
       loadRequests()
     }
     load()
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
   async function handleSignOut() {
-    // Cookie is HttpOnly now — must be cleared server-side
     await fetch('/api/auth', { method: 'DELETE' })
     window.location.href = '/'
   }
 
-  if (loading) {
+  if (!profile) {
     return (
       <div className="min-h-screen bg-[#050505] flex items-center justify-center">
         <div className="w-8 h-8 border-2 border-[#6D28D9] border-t-transparent rounded-full animate-spin" />
@@ -127,185 +145,201 @@ export default function PresidentPortal() {
     )
   }
 
+  /* ── What needs doing ─────────────────────────────────────────── */
+  const month = activeReportMonth()
+  const dl = deadlineState(month)
+  const openAwards = awards.filter((e) => e.status === 'open')
+  const awardCats = openAwards.flatMap((e) => e.categories)
+  const awardsLeft = awardCats.filter((c) => c.nominations.length === 0).length
+  const nextAwardClose = openAwards.at(-1)?.closes_on // latest-closing first, so last closes soonest
+  const unbooked = drcEvents.filter(
+    (e) => !e.booked && !e.booking_closed && new Date(e.start_time).getTime() > now,
+  )
+
+  const todos: Todo[] = []
+  if (requests.length > 0)
+    todos.push({
+      key: 'requests',
+      tone: 'urgent',
+      icon: UserPlus,
+      title: `${plural(requests.length, 'membership request')} waiting`,
+      detail: 'Approve or decline new members',
+      action: 'Review',
+      href: '#requests',
+    })
+  if (pulse && pulse.projectCount === 0)
+    todos.push({
+      key: 'report',
+      tone: dl.status === 'overdue' ? 'urgent' : dl.status === 'due-soon' ? 'warn' : 'info',
+      icon: ClipboardList,
+      title: `${periodLabel(month)} report not submitted`,
+      detail:
+        dl.status === 'overdue'
+          ? `${plural(dl.days, 'day')} overdue`
+          : `Due ${dl.deadline.toLocaleDateString('en-IN', { day: 'numeric', month: 'short' })} · ${plural(dl.days, 'day')} left`,
+      action: 'Add projects',
+      href: '/secretary/projects',
+    })
+  if (awardsLeft > 0 && nextAwardClose)
+    todos.push({
+      key: 'awards',
+      tone: 'warn',
+      icon: Trophy,
+      title: `Nominate for ${awardsLeft === 1 ? '1 award category' : `${awardsLeft} award categories`}`,
+      detail: `${awardCats.length - awardsLeft} of ${awardCats.length} done · closes ${formatAwardDate(nextAwardClose)}`,
+      action: 'Nominate',
+      href: '/awards',
+    })
+  if (unbooked.length > 0)
+    todos.push({
+      key: 'drc',
+      tone: 'info',
+      icon: BookMarked,
+      title: `${plural(unbooked.length, 'DRC meeting')} not booked`,
+      detail: `Next: ${unbooked[0].name}`,
+      action: 'Book',
+      href: '#drc',
+    })
+
+  const shortcuts: { label: string; detail: string; icon: LucideIcon; href?: string; onClick?: () => void }[] = [
+    {
+      label: 'Monthly reports',
+      detail: pulse ? `${plural(pulse.projectCount, 'project')} this month` : 'Upload projects',
+      icon: ClipboardList,
+      href: '/secretary/projects',
+    },
+    {
+      label: 'Awards',
+      detail: nextAwardClose ? `Open until ${formatAwardDate(nextAwardClose)}` : 'Half-yearly nominations',
+      icon: Trophy,
+      href: '/awards',
+    },
+    {
+      label: 'Add member',
+      detail: pulse ? `${plural(pulse.memberCount, 'member')} now` : 'Recruit to your club',
+      icon: UserPlus,
+      href: '/dashboard/add-member',
+    },
+    { label: 'My pass', detail: 'QR for event check-in', icon: QrCode, onClick: () => setPassOpen(true) },
+  ]
+
+  const tile =
+    'group flex flex-col gap-3 rounded-2xl border border-white/8 bg-white/[0.03] hover:border-[#6D28D9]/45 hover:bg-[#6D28D9]/[0.07] p-4 text-left transition-colors'
+
   return (
     <div className="min-h-screen bg-[#050505] text-white">
       {/* ── Nav ── */}
-      <nav className="sticky top-0 z-50 w-full px-6 py-4 flex items-center justify-between border-b border-white/5 bg-black/40 backdrop-blur-md">
-        <div className="flex items-center gap-3">
-          <Image
-            src="/vibe-logo.jpg"
-            alt="VIBE"
-            width={2480}
-            height={610}
-            className="h-8 w-auto"
-          />
-          <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-[0.18em] bg-[#6D28D9]/20 text-[#A78BFA] border border-[#6D28D9]/30 px-2.5 py-1 rounded-full">
-            <Crown className="w-3 h-3" />
-            President Portal
-          </span>
-        </div>
-        <div className="flex items-center gap-3">
-          <span className="hidden sm:block text-sm text-white/45 truncate max-w-[180px]">
-            {profile?.full_name}
-          </span>
+      <nav className="sticky top-0 z-50 w-full px-4 sm:px-6 py-3 flex items-center justify-between gap-3 border-b border-white/5 bg-black/60 backdrop-blur-md">
+        <Image src="/vibe-logo.jpg" alt="VIBE" width={2480} height={610} className="h-8 w-auto" />
+        <div className="flex items-center gap-2">
+          <button
+            onClick={() => setPassOpen(true)}
+            className="inline-flex items-center gap-1.5 text-xs font-semibold text-white bg-[#6D28D9] hover:bg-[#5B21B6] rounded-full px-3 py-2 transition-colors"
+          >
+            <QrCode className="w-3.5 h-3.5" /> My pass
+          </button>
           <button
             onClick={handleSignOut}
-            className="flex items-center gap-1.5 text-xs text-white/50 hover:text-white border border-white/10 hover:border-white/30 rounded-full px-3 py-1.5 transition-colors"
+            aria-label="Sign out"
+            className="inline-flex items-center gap-1.5 text-xs text-white/60 hover:text-white border border-white/10 hover:border-white/30 rounded-full px-3 py-2 transition-colors"
           >
             <LogOut className="w-3.5 h-3.5" />
-            Sign out
+            <span className="hidden sm:inline">Sign out</span>
           </button>
         </div>
       </nav>
 
-      <main className="max-w-4xl mx-auto px-6 py-10 space-y-10">
-        {/* ── Welcome ── */}
-        <motion.div
-          initial={{ opacity: 0, y: 16 }}
-          animate={{ opacity: 1, y: 0 }}
-          transition={{ duration: 0.5 }}
-        >
-          <p className="text-white/40 text-xs uppercase tracking-[0.2em] font-semibold mb-1">
-            Welcome back
+      <main className="max-w-3xl mx-auto px-4 sm:px-6 py-8 space-y-8">
+        {/* ── Greeting ── */}
+        <header>
+          <p className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#C4B5FD]">
+            <Crown className="w-3.5 h-3.5" /> President · {profile.club_name}
           </p>
-          <h1 className="text-3xl font-extrabold tracking-tight">
-            {profile?.full_name}
+          <h1 className="text-2xl sm:text-3xl font-extrabold tracking-tight mt-1">
+            Hi, {profile.full_name?.split(' ')[0]} 👋
           </h1>
-          <p className="text-white/45 mt-1 text-sm">
-            {profile?.club_name}
-            {profile?.designation ? ` · ${profile.designation}` : ''}
-          </p>
-        </motion.div>
+        </header>
 
-        {/* ── Identity Pass (QR) ── */}
-        <motion.section
-          initial={{ opacity: 0, y: 20 }}
-          animate={{ opacity: 1, y: 0 }}
-          transition={{ duration: 0.5, delay: 0.05 }}
-        >
-          <div className="flex flex-col sm:flex-row items-center gap-6 rounded-2xl border border-white/8 bg-white/[0.03] p-6">
-            {/* QR */}
-            <div className="shrink-0 text-center">
-              {profile?.email ? (
-                <div className="bg-white p-3 rounded-2xl shadow-[0_0_30px_-10px_rgba(45,157,219,0.4)]">
-                  <QRCodeSVG
-                    value={`vibe:email:${profile.email}`}
-                    size={150}
-                    bgColor={'#ffffff'}
-                    fgColor={'#000000'}
-                    level={'Q'}
-                    includeMargin={false}
-                  />
-                </div>
-              ) : (
-                <div className="w-[150px] h-[150px] flex items-center justify-center text-center text-xs text-red-400 px-4 border border-red-400/30 rounded-2xl">
-                  Email missing — contact admin.
-                </div>
-              )}
+        {/* ── Needs your attention ── */}
+        <section aria-labelledby="todo-h">
+          <h2 id="todo-h" className="text-sm font-semibold text-white/70 mb-3">
+            {todos.length ? 'Needs your attention' : 'Your club'}
+          </h2>
+          {todos.length === 0 ? (
+            <div className="flex items-center gap-3 rounded-2xl border border-emerald-500/25 bg-emerald-500/[0.06] p-4">
+              <CheckCircle2 className="w-5 h-5 text-emerald-300 shrink-0" />
+              <p className="text-sm text-emerald-100/90">You&apos;re all caught up. Nothing needs action right now.</p>
             </div>
-            {/* Caption */}
-            <div className="min-w-0 text-center sm:text-left">
-              <div className="flex items-center gap-2 justify-center sm:justify-start mb-1">
-                <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-[0.18em] bg-[#6D28D9]/15 text-[#A78BFA] border border-[#6D28D9]/30 px-2.5 py-1 rounded-full">
-                  <Crown className="w-3 h-3" />
-                  Identity Pass
+          ) : (
+            <ul className="rounded-2xl border border-white/10 bg-white/[0.03] divide-y divide-white/8 overflow-hidden">
+              {todos.map((t) => (
+                <li key={t.key}>
+                  <a href={t.href} className="flex items-center gap-3 p-4 hover:bg-white/[0.04] transition-colors">
+                    <span className={`w-10 h-10 rounded-xl flex items-center justify-center ring-1 shrink-0 ${TONE[t.tone]}`}>
+                      <t.icon className="w-[18px] h-[18px]" />
+                    </span>
+                    <span className="flex-1 min-w-0">
+                      <span className="block font-semibold text-[15px] leading-snug">{t.title}</span>
+                      <span className="block text-sm text-white/55 mt-0.5 truncate">{t.detail}</span>
+                    </span>
+                    <span className="shrink-0 inline-flex items-center gap-1 text-sm font-semibold text-[#C4B5FD]">
+                      <span className="hidden sm:inline">{t.action}</span>
+                      <ChevronRight className="w-4 h-4" />
+                    </span>
+                  </a>
+                </li>
+              ))}
+            </ul>
+          )}
+        </section>
+
+        {/* ── Shortcuts ── */}
+        <section aria-label="Shortcuts" className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+          {shortcuts.map((s) => {
+            const body = (
+              <>
+                <span className="w-10 h-10 rounded-xl bg-[#6D28D9]/20 ring-1 ring-[#6D28D9]/30 flex items-center justify-center">
+                  <s.icon className="w-[18px] h-[18px] text-[#C4B5FD]" />
                 </span>
-              </div>
-              <h2 className="font-bold text-lg leading-tight">Your Identity Pass</h2>
-              <p className="text-sm text-white/45 mt-1">
-                Show this at event check-ins to log your attendance and earn points.
-              </p>
-              <p className="mt-3 text-[11px] text-white/35 font-mono break-all">
-                {profile?.email}
-              </p>
-            </div>
-          </div>
-        </motion.section>
+                <span>
+                  <span className="block font-semibold text-sm">{s.label}</span>
+                  <span className="block text-xs text-white/50 mt-0.5">{s.detail}</span>
+                </span>
+              </>
+            )
+            return s.href ? (
+              <Link key={s.label} href={s.href} className={tile}>
+                {body}
+              </Link>
+            ) : (
+              <button key={s.label} type="button" onClick={s.onClick} className={tile}>
+                {body}
+              </button>
+            )
+          })}
+        </section>
 
-        {/* ── Club Pulse (presidential dashboard) ── */}
-        {pulse && (() => {
-          const month = activeReportMonth()
-          const dl = deadlineState(month)
-          const reported = pulse.projectCount > 0
-          return (
-            <motion.section
-              initial={{ opacity: 0, y: 20 }}
-              animate={{ opacity: 1, y: 0 }}
-              transition={{ duration: 0.5, delay: 0.08 }}
-            >
-              <div className="flex items-center gap-3 mb-5">
-                <div className="w-9 h-9 rounded-xl bg-[#6D28D9]/15 flex items-center justify-center ring-1 ring-[#6D28D9]/25 shrink-0">
-                  <TrendingUp className="w-4 h-4 text-[#A78BFA]" />
-                </div>
-                <div>
-                  <h2 className="font-bold text-lg leading-none">Club Pulse</h2>
-                  <p className="text-xs text-white/40 mt-0.5">{profile?.club_name}</p>
-                </div>
-              </div>
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                <div className="rounded-2xl border border-white/8 bg-white/[0.03] p-5">
-                  <p className="text-[11px] uppercase tracking-[0.18em] text-white/40 font-semibold">Members</p>
-                  <p className="text-3xl font-extrabold mt-1">{pulse.memberCount}</p>
-                </div>
-                <div className="rounded-2xl border border-white/8 bg-white/[0.03] p-5">
-                  <p className="text-[11px] uppercase tracking-[0.18em] text-white/40 font-semibold">{periodLabel(month)} projects</p>
-                  <p className="text-3xl font-extrabold mt-1">{pulse.projectCount}</p>
-                </div>
-                <Link href="/secretary/projects" className="group rounded-2xl border border-white/8 bg-white/[0.03] hover:border-[#6D28D9]/40 hover:bg-[#6D28D9]/5 p-5 transition-all">
-                  <div className="flex items-center justify-between">
-                    <p className="text-[11px] uppercase tracking-[0.18em] text-white/40 font-semibold">Monthly report</p>
-                    <ChevronRight className="w-4 h-4 text-white/25 group-hover:text-[#A78BFA] transition-colors" />
-                  </div>
-                  <span className={`mt-2 inline-flex items-center gap-1.5 text-xs font-bold uppercase tracking-[0.1em] px-2.5 py-1 rounded-full border ${
-                    reported
-                      ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30'
-                      : dl.status === 'overdue'
-                      ? 'bg-red-500/15 text-red-300 border-red-500/30'
-                      : 'bg-amber-500/15 text-amber-300 border-amber-500/30'
-                  }`}>
-                    {reported ? <CheckCircle2 className="w-3 h-3" /> : <TriangleAlert className="w-3 h-3" />}
-                    {reported ? 'Submitted' : dl.status === 'overdue' ? `${dl.days}d overdue` : `${dl.days}d left`}
-                  </span>
-                  <p className="text-xs text-white/40 mt-2 inline-flex items-center gap-1">
-                    <ClipboardList className="w-3 h-3" /> Manage club reports
-                  </p>
-                </Link>
-              </div>
-            </motion.section>
-          )
-        })()}
-
-        {/* ── Membership requests (approval queue) ── */}
+        {/* ── Membership requests ── */}
         {requests.length > 0 && (
-          <motion.section
-            initial={{ opacity: 0, y: 20 }}
-            animate={{ opacity: 1, y: 0 }}
-            transition={{ duration: 0.5, delay: 0.09 }}
-          >
-            <div className="flex items-center gap-3 mb-5">
-              <div className="w-9 h-9 rounded-xl bg-[#F2A410]/15 flex items-center justify-center ring-1 ring-[#F2A410]/30 shrink-0">
-                <UserPlus className="w-4 h-4 text-[#F2A410]" />
-              </div>
-              <div className="flex-1">
-                <h2 className="font-bold text-lg leading-none">
-                  Membership requests
-                  <span className="ml-2 align-middle text-[11px] font-bold bg-[#F2A410]/20 text-[#F2A410] px-2 py-0.5 rounded-full">{requests.length}</span>
-                </h2>
-                <p className="text-xs text-white/40 mt-0.5">New members waiting for your approval</p>
-              </div>
-            </div>
+          <section id="requests" aria-labelledby="req-h" className="scroll-mt-20">
+            <h2 id="req-h" className="text-lg font-bold mb-3">
+              Membership requests{' '}
+              <span className="align-middle text-xs font-bold bg-[#F2A410]/20 text-[#F2A410] px-2 py-0.5 rounded-full">
+                {requests.length}
+              </span>
+            </h2>
             <div className="space-y-3">
               {requests.map((req) => (
-                <div key={req.id} className="rounded-2xl border border-[#F2A410]/20 bg-[#F2A410]/[0.04] p-5">
-                  <div className="flex flex-col sm:flex-row sm:items-center gap-4">
+                <div key={req.id} className="rounded-2xl border border-white/10 bg-white/[0.03] p-4 sm:p-5">
+                  <div className="flex flex-col sm:flex-row sm:items-center gap-3">
                     <div className="flex-1 min-w-0">
-                      <p className="font-semibold text-white">{req.full_name}</p>
-                      <div className="flex flex-wrap gap-x-3 gap-y-1 mt-1 text-xs text-white/45">
-                        <span className="font-mono break-all">{req.email}</span>
+                      <p className="font-semibold">{req.full_name}</p>
+                      <div className="flex flex-wrap gap-x-3 gap-y-1 mt-1 text-xs text-white/55">
+                        <span className="break-all">{req.email}</span>
                         <span>{req.phone_number}</span>
                         {req.ri_id && <span>RI {req.ri_id}</span>}
-                        <span className="text-white/30">
-                          {new Date(req.created_at).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' })}
+                        <span>
+                          Applied {new Date(req.created_at).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' })}
                         </span>
                       </div>
                     </div>
@@ -313,17 +347,17 @@ export default function PresidentPortal() {
                       <button
                         onClick={() => actOnRequest(req, 'approve')}
                         disabled={actingOn === req.id}
-                        className="inline-flex items-center gap-1.5 bg-emerald-600 hover:bg-emerald-500 disabled:opacity-40 text-white text-sm font-semibold rounded-xl px-4 py-2 transition-colors"
+                        className="flex-1 sm:flex-none inline-flex items-center justify-center gap-1.5 bg-emerald-600 hover:bg-emerald-500 disabled:opacity-40 text-white text-sm font-semibold rounded-xl px-4 py-2.5 transition-colors"
                       >
-                        {actingOn === req.id ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <CheckCircle2 className="w-3.5 h-3.5" />}
+                        {actingOn === req.id ? <Loader2 className="w-4 h-4 animate-spin" /> : <CheckCircle2 className="w-4 h-4" />}
                         Approve
                       </button>
                       <button
                         onClick={() => actOnRequest(req, 'reject')}
                         disabled={actingOn === req.id}
-                        className="inline-flex items-center gap-1.5 text-white/55 hover:text-red-300 border border-white/10 hover:border-red-400/40 hover:bg-red-500/10 text-sm rounded-xl px-3.5 py-2 transition-colors"
+                        className="flex-1 sm:flex-none inline-flex items-center justify-center gap-1.5 text-white/70 hover:text-red-300 border border-white/15 hover:border-red-400/40 hover:bg-red-500/10 text-sm rounded-xl px-4 py-2.5 transition-colors"
                       >
-                        <Trash2 className="w-3.5 h-3.5" />
+                        <Trash2 className="w-4 h-4" />
                         Decline
                       </button>
                     </div>
@@ -331,37 +365,37 @@ export default function PresidentPortal() {
                 </div>
               ))}
             </div>
-          </motion.section>
+          </section>
         )}
 
-        <AwardsCard />
-
-        {/* ── DRC Events ── */}
-        {drc && <DrcBookings initial={drc} />}
-
-        {/* ── Add Member ── */}
-        <motion.section
-          initial={{ opacity: 0, y: 20 }}
-          animate={{ opacity: 1, y: 0 }}
-          transition={{ duration: 0.5, delay: 0.2 }}
-        >
-          <Link href="/dashboard/add-member">
-            <div className="group flex items-center gap-4 rounded-2xl border border-white/8 bg-white/[0.03] hover:border-[#6D28D9]/40 hover:bg-[#6D28D9]/5 p-6 transition-all cursor-pointer">
-              <div className="w-12 h-12 rounded-2xl bg-[#6D28D9]/15 flex items-center justify-center ring-1 ring-[#6D28D9]/25 shrink-0">
-                <UserPlus className="w-5 h-5 text-[#A78BFA]" />
-              </div>
-              <div className="flex-1">
-                <h2 className="font-bold text-lg leading-none">Add New Member</h2>
-                <p className="text-sm text-white/40 mt-1">
-                  Recruit a new member to the district and link them to your club.
-                </p>
-              </div>
-              <ChevronRight className="w-5 h-5 text-white/25 group-hover:text-[#A78BFA] transition-colors shrink-0" />
-            </div>
-          </Link>
-        </motion.section>
+        {/* ── DRC booking ── */}
+        <div id="drc" className="scroll-mt-20">
+          {drc && <DrcBookings initial={drc} onEventsChange={setDrcEvents} />}
+        </div>
       </main>
 
+      {/* ── Identity pass ── */}
+      <Dialog open={passOpen} onOpenChange={setPassOpen}>
+        <DialogContent className="bg-[#0f0f13] border-white/10 text-white sm:max-w-[360px]">
+          <DialogHeader>
+            <DialogTitle className="text-lg">Your identity pass</DialogTitle>
+            <DialogDescription className="text-white/55">
+              Show this at event check-in to log your attendance and earn points.
+            </DialogDescription>
+          </DialogHeader>
+          <div className="flex flex-col items-center gap-3 py-2">
+            {profile.email ? (
+              <div className="bg-white p-4 rounded-2xl">
+                <QRCodeSVG value={`vibe:email:${profile.email}`} size={220} level="Q" includeMargin={false} />
+              </div>
+            ) : (
+              <p className="text-sm text-red-300">Your email is missing. Contact the district admin.</p>
+            )}
+            <p className="font-semibold">{profile.full_name}</p>
+            <p className="text-xs text-white/50 break-all -mt-2">{profile.email}</p>
+          </div>
+        </DialogContent>
+      </Dialog>
     </div>
   )
 }

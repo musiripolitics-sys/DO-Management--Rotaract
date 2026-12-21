@@ -40,7 +40,7 @@ type Profile = {
   phone_number: string | null
 }
 
-type DRCEvent = {
+export type DRCEvent = {
   id: string
   name: string
   location: string | null
@@ -85,7 +85,14 @@ const EMPTY_FORM: BookingForm = {
   notes: '',
 }
 
-export default function DrcBookings({ initial }: { initial?: DrcData }) {
+export default function DrcBookings({
+  initial,
+  onEventsChange,
+}: {
+  initial?: DrcData
+  /** Told whenever the event list reloads (e.g. after a booking). */
+  onEventsChange?: (events: DRCEvent[]) => void
+}) {
   const [profile, setProfile] = useState<Profile | null>(initial?.profile ?? null)
   const [events, setEvents] = useState<DRCEvent[]>(initial?.events ?? [])
   const [loading, setLoading] = useState(!initial)
@@ -129,6 +136,7 @@ export default function DrcBookings({ initial }: { initial?: DrcData }) {
     if (!res.ok) throw new Error(data.error || 'Could not load DRC events')
     setProfile(data.profile)
     setEvents(data.events ?? [])
+    onEventsChange?.(data.events ?? [])
     setChiefContact(data.chiefContact ?? null)
   }
 
