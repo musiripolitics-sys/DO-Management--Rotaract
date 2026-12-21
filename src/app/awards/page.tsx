@@ -10,6 +10,7 @@ import {
   formatAwardDate,
   halfLabel,
   inHalf,
+  avenueMatches,
   type AwardProjectOption,
   type AwardStatus,
   type ClubAwardCategory,
@@ -27,11 +28,11 @@ type Data = {
   projects: AwardProjectOption[]
 }
 
-/** The club's projects from the half-year being awarded, grouped by month. */
-function eligibleByMonth(projects: AwardProjectOption[], halfStart: string) {
+/** The club's projects that fit the half-year (and the category's avenue), by month. */
+function eligibleByMonth(projects: AwardProjectOption[], halfStart: string, avenue: string | null = null) {
   const months = new Map<string, AwardProjectOption[]>()
   for (const p of projects) {
-    if (!inHalf(p.report_month, halfStart)) continue
+    if (!inHalf(p.report_month, halfStart) || !avenueMatches(p.avenue, avenue)) continue
     months.set(p.report_month, [...(months.get(p.report_month) ?? []), p])
   }
   return [...months]
@@ -166,12 +167,22 @@ export default function AwardsPage() {
               </header>
 
               <ul className="divide-y divide-white/8">
-                {e.categories.map((c) => (
+                {e.categories.map((c) => {
+                  const options = c.avenue ? eligibleByMonth(projects, e.half_start, c.avenue) : months
+                  return (
                   <li key={c.id} className="p-6 grid sm:grid-cols-2 gap-x-6 gap-y-3 sm:items-center">
                     <div className="min-w-0">
                       <label htmlFor={c.id} className="font-semibold">
                         {c.name}
                       </label>
+                      {c.avenue && (
+                        <p className="text-xs text-white/55 mt-1">Only {c.avenue} projects</p>
+                      )}
+                      {e.status === 'open' && c.avenue && options.length === 0 && !c.nomination && (
+                        <p className="text-xs text-amber-200 mt-1">
+                          No {c.avenue} projects from {halfLabel(e.half_start)}. Set the avenue on a project to list it here.
+                        </p>
+                      )}
                       {c.nomination && (
                         <p className="text-xs text-emerald-300/90 mt-1 flex items-center gap-1.5">
                           <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
@@ -184,17 +195,17 @@ export default function AwardsPage() {
                         <select
                           id={c.id}
                           value={c.nomination?.project_id ?? ''}
-                          disabled={saving !== null || (months.length === 0 && !c.nomination)}
+                          disabled={saving !== null || (options.length === 0 && !c.nomination)}
                           onChange={(ev) => nominate(c, ev.target.value || null)}
                           className="w-full bg-[#15151b] border border-white/15 rounded-xl px-3 py-2.5 text-sm text-white focus:outline-none focus:ring-2 focus:ring-[#6D28D9]/60 disabled:opacity-50"
                         >
                           <option value="">{c.nomination ? 'Remove nomination' : 'Select a project'}</option>
                           {/* Keep showing a pick whose report was later moved to another month. */}
                           {c.nomination &&
-                            !months.some(([, list]) => list.some((p) => p.id === c.nomination?.project_id)) && (
+                            !options.some(([, list]) => list.some((p) => p.id === c.nomination?.project_id)) && (
                               <option value={c.nomination.project_id}>{c.nomination.project_name}</option>
                             )}
-                          {months.map(([month, list]) => (
+                          {options.map(([month, list]) => (
                             <optgroup key={month} label={periodLabel(month)}>
                               {list.map((p) => (
                                 <option key={p.id} value={p.id}>
@@ -214,7 +225,8 @@ export default function AwardsPage() {
                       </p>
                     )}
                   </li>
-                ))}
+                  )
+                })}
               </ul>
             </section>
           )

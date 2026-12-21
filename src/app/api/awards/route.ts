@@ -1,7 +1,7 @@
 import { NextResponse } from 'next/server'
 import { getAdminClient, requireReporter } from '@/lib/projects-server'
 import { awardsDbError, isUuid, one, serverError } from '@/lib/awards-server'
-import { awardStatus, formatAwardDate, halfLabel, inHalf, type ClubAwardEvent } from '@/lib/awards'
+import { avenueMatches, awardStatus, formatAwardDate, halfLabel, inHalf, type ClubAwardEvent } from '@/lib/awards'
 
 // GET — awards events with this club's nominations, plus the club's projects.
 export async function GET() {
@@ -13,7 +13,7 @@ export async function GET() {
     const [eventsRes, nominationsRes, projectsRes] = await Promise.all([
       supabase
         .from('award_events')
-        .select('id, title, description, opens_on, closes_on, half_start, award_categories(id, name)')
+        .select('id, title, description, opens_on, closes_on, half_start, award_categories(id, name, avenue)')
         .order('closes_on', { ascending: false })
         .order('sort_order', { referencedTable: 'award_categories' })
         .order('created_at', { referencedTable: 'award_categories' }),
@@ -23,7 +23,7 @@ export async function GET() {
         .eq('club_id', me.club_id),
       supabase
         .from('club_projects')
-        .select('id, project_name, report_month')
+        .select('id, project_name, report_month, avenue')
         .eq('club_id', me.club_id)
         .order('report_month', { ascending: false })
         .order('project_name'),
@@ -45,6 +45,7 @@ export async function GET() {
         return {
           id: c.id,
           name: c.name,
+          avenue: c.avenue,
           nomination: n
             ? {
                 project_id: n.project_id,
@@ -78,7 +79,7 @@ export async function PUT(request: Request) {
     const supabase = getAdminClient()
     const { data: category, error: categoryError } = await supabase
       .from('award_categories')
-      .select('id, event:event_id(opens_on, closes_on, half_start)')
+      .select('id, avenue, event:event_id(opens_on, closes_on, half_start)')
       .eq('id', category_id)
       .maybeSingle()
     if (categoryError) return awardsDbError(categoryError)
@@ -113,7 +114,7 @@ export async function PUT(request: Request) {
     // Clubs can only nominate their own projects, from the half-year being awarded.
     const { data: project, error: projectError } = await supabase
       .from('club_projects')
-      .select('id, report_month')
+      .select('id, report_month, avenue')
       .eq('id', project_id)
       .eq('club_id', me.club_id)
       .maybeSingle()
@@ -122,6 +123,12 @@ export async function PUT(request: Request) {
     if (!inHalf(project.report_month, event.half_start)) {
       return NextResponse.json(
         { error: `Only projects reported for ${halfLabel(event.half_start)} can be nominated.` },
+        { status: 400 },
+      )
+    }
+    if (!avenueMatches(project.avenue, category!.avenue)) {
+      return NextResponse.json(
+        { error: `This category is only for ${category!.avenue} projects.` },
         { status: 400 },
       )
     }

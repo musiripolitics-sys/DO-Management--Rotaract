@@ -1,12 +1,13 @@
 import { NextResponse } from 'next/server'
 import { clean, getAdminClient } from '@/lib/projects-server'
+import { parseAvenue } from '@/lib/awards'
 import { awardsDbError, isUuid, requireAwardsAdmin, serverError } from '@/lib/awards-server'
 
 type Params = { params: Promise<{ categoryId: string }> }
 
 const notFound = () => NextResponse.json({ error: 'Award category not found' }, { status: 404 })
 
-// PATCH — rename a category.
+// PATCH — rename a category or change its avenue.
 export async function PATCH(request: Request, { params }: Params) {
   try {
     const { denied } = await requireAwardsAdmin()
@@ -14,12 +15,31 @@ export async function PATCH(request: Request, { params }: Params) {
     const { categoryId } = await params
     if (!isUuid(categoryId)) return notFound()
 
-    const name = clean((await request.json()).name)
+    const body = await request.json()
+    const name = clean(body.name)
     if (!name) return NextResponse.json({ error: 'Category name is required.' }, { status: 400 })
+    const parsed = parseAvenue(body.avenue)
+    if ('error' in parsed) return NextResponse.json({ error: parsed.error }, { status: 400 })
 
-    const { data, error } = await getAdminClient()
+    const supabase = getAdminClient()
+    const { data: current, error: currentError } = await supabase
       .from('award_categories')
-      .update({ name })
+      .select('avenue, award_nominations(id)')
+      .eq('id', categoryId)
+      .maybeSingle()
+    if (currentError) return awardsDbError(currentError)
+    if (!current) return notFound()
+    // Existing nominations were picked under the current avenue rule.
+    if (current.avenue !== parsed.avenue && current.award_nominations.length > 0) {
+      return NextResponse.json(
+        { error: 'Clubs have already nominated in this category, so its avenue can’t be changed.' },
+        { status: 409 },
+      )
+    }
+
+    const { data, error } = await supabase
+      .from('award_categories')
+      .update({ name, avenue: parsed.avenue })
       .eq('id', categoryId)
       .select('id')
       .maybeSingle()

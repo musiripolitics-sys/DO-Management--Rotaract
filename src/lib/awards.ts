@@ -4,7 +4,7 @@
  * read in IST; both ends of the window are inclusive.
  * ────────────────────────────────────────────────────────────── */
 
-import { addMonths, REPORTING_START_MONTH } from '@/lib/projects'
+import { addMonths, PROJECT_AVENUES, REPORTING_START_MONTH } from '@/lib/projects'
 
 export type AwardStatus = 'upcoming' | 'open' | 'closed'
 
@@ -12,6 +12,7 @@ export type AwardStatus = 'upcoming' | 'open' | 'closed'
 export type ClubAwardCategory = {
   id: string
   name: string
+  avenue: string | null // null = any avenue
   nomination: { project_id: string; project_name: string; nominated_by_name: string | null } | null
 }
 
@@ -30,6 +31,7 @@ export type AwardProjectOption = {
   id: string
   project_name: string
   report_month: string
+  avenue: string | null
 }
 
 export type AdminNomination = {
@@ -48,7 +50,7 @@ export type AdminNomination = {
 
 export type AdminAwardEvent = Omit<ClubAwardEvent, 'categories'> & {
   clubCount: number
-  categories: { id: string; name: string; nominations: AdminNomination[] }[]
+  categories: { id: string; name: string; avenue: string | null; nominations: AdminNomination[] }[]
 }
 
 /** Today's calendar date in IST. */
@@ -99,6 +101,20 @@ export function halfOptions(today: string = todayIST()): string[] {
   for (let h = halfEnd(halfStartOf(today)); h >= first; h = addMonths(h, -6)) out.push(h)
   return out
 }
+
+/* ── Avenue-limited categories ─────────────────────────────────── */
+
+/** A category's avenue from user input: one of PROJECT_AVENUES, or null for any. */
+export function parseAvenue(v: unknown): { avenue: string | null } | { error: string } {
+  if (v === null || v === undefined || v === '') return { avenue: null }
+  return (PROJECT_AVENUES as readonly unknown[]).includes(v)
+    ? { avenue: v as string }
+    : { error: 'Choose a valid avenue.' }
+}
+
+/** Can a project with this avenue be nominated for the category? */
+export const avenueMatches = (projectAvenue: string | null, categoryAvenue: string | null) =>
+  categoryAvenue === null || projectAvenue === categoryAvenue
 
 export const isDateString = (v: unknown): v is string =>
   typeof v === 'string' &&

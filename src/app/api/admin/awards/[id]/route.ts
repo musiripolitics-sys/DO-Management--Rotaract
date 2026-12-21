@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server'
 import { clean, getAdminClient } from '@/lib/projects-server'
+import { parseAvenue } from '@/lib/awards'
 import { awardsDbError, isUuid, parseEventFields, requireAwardsAdmin, serverError } from '@/lib/awards-server'
 
 type Params = { params: Promise<{ id: string }> }
@@ -57,8 +58,11 @@ export async function POST(request: Request, { params }: Params) {
     const { id } = await params
     if (!isUuid(id)) return notFound()
 
-    const name = clean((await request.json()).name)
+    const body = await request.json()
+    const name = clean(body.name)
     if (!name) return NextResponse.json({ error: 'Category name is required.' }, { status: 400 })
+    const parsed = parseAvenue(body.avenue)
+    if ('error' in parsed) return NextResponse.json({ error: parsed.error }, { status: 400 })
 
     const supabase = getAdminClient()
     const { data: last, error: lastError } = await supabase
@@ -72,7 +76,7 @@ export async function POST(request: Request, { params }: Params) {
 
     const { error } = await supabase
       .from('award_categories')
-      .insert({ event_id: id, name, sort_order: (last?.sort_order ?? -1) + 1 })
+      .insert({ event_id: id, name, avenue: parsed.avenue, sort_order: (last?.sort_order ?? -1) + 1 })
     if (error) return error.code === '23503' ? notFound() : awardsDbError(error)
     return NextResponse.json({ success: true })
   } catch (error: unknown) {

@@ -1,7 +1,7 @@
 import { NextResponse } from 'next/server'
-import { getAdminClient, toStringArray } from '@/lib/projects-server'
+import { clean, getAdminClient } from '@/lib/projects-server'
 import { awardsDbError, one, parseEventFields, requireAwardsAdmin, serverError } from '@/lib/awards-server'
-import { awardStatus, type AdminAwardEvent, type AdminNomination } from '@/lib/awards'
+import { awardStatus, parseAvenue, type AdminAwardEvent, type AdminNomination } from '@/lib/awards'
 
 // GET — every awards event with its categories and all clubs' nominations.
 export async function GET() {
@@ -13,7 +13,7 @@ export async function GET() {
       .from('award_events')
       .select(
         `id, title, description, opens_on, closes_on, half_start,
-         award_categories(id, name,
+         award_categories(id, name, avenue,
            award_nominations(id, nominated_at,
              clubs:club_id(name),
              nominator:nominated_by(full_name),
@@ -28,6 +28,7 @@ export async function GET() {
       const categories = e.award_categories.map((c) => ({
         id: c.id,
         name: c.name,
+        avenue: c.avenue,
         nominations: c.award_nominations
           .map((n) => ({
             id: n.id,
@@ -66,7 +67,15 @@ export async function POST(request: Request) {
     const body = await request.json()
     const { fields, error: invalid } = parseEventFields(body)
     if (!fields) return NextResponse.json({ error: invalid }, { status: 400 })
-    const categories = toStringArray(body.categories)
+    // [{ name, avenue }] — blank names are skipped; avenue null = any avenue.
+    const categories: { name: string; avenue: string | null }[] = []
+    for (const item of Array.isArray(body.categories) ? body.categories : []) {
+      const name = clean(item?.name)
+      if (!name) continue
+      const parsed = parseAvenue(item?.avenue)
+      if ('error' in parsed) return NextResponse.json({ error: parsed.error }, { status: 400 })
+      categories.push({ name, avenue: parsed.avenue })
+    }
     if (categories.length === 0) {
       return NextResponse.json({ error: 'Add at least one category.' }, { status: 400 })
     }
@@ -81,7 +90,7 @@ export async function POST(request: Request) {
 
     const { error: categoryError } = await supabase
       .from('award_categories')
-      .insert(categories.map((name, i) => ({ event_id: event.id, name, sort_order: i })))
+      .insert(categories.map((c, i) => ({ event_id: event.id, ...c, sort_order: i })))
     if (categoryError) {
       // Don't leave an event without categories behind.
       await supabase.from('award_events').delete().eq('id', event.id)

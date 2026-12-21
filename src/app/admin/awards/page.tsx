@@ -1,7 +1,8 @@
 'use client'
 
 import { useEffect, useState } from 'react'
-import { FolderOpen, Loader2, Pencil, Plus, Trash2, Trophy } from 'lucide-react'
+import { FolderOpen, Loader2, Pencil, Plus, Trash2, Trophy, X } from 'lucide-react'
+import { PROJECT_AVENUES } from '@/lib/projects'
 import { toast } from 'sonner'
 import {
   formatAwardDate,
@@ -30,6 +31,20 @@ const iconBtn =
   'w-8 h-8 flex items-center justify-center rounded-lg text-[#1A1815]/50 hover:text-[#6D28D9] hover:bg-[#F5F3FF]'
 const primaryBtn =
   'inline-flex items-center justify-center gap-2 bg-[#6D28D9] hover:bg-[#5B21B6] disabled:opacity-50 text-white text-sm font-semibold rounded-xl px-4 py-2.5 transition-colors'
+
+/** Avenue picker for a category: '' means projects from any avenue. */
+function AvenueSelect({ value, onChange, label }: { value: string; onChange: (v: string) => void; label: string }) {
+  return (
+    <select aria-label={label} value={value} onChange={(e) => onChange(e.target.value)} className={`${inp} sm:w-56 shrink-0`}>
+      <option value="">Any avenue</option>
+      {PROJECT_AVENUES.map((a) => (
+        <option key={a} value={a}>Only {a}</option>
+      ))}
+    </select>
+  )
+}
+
+type CategoryDraft = { name: string; avenue: string }
 
 /** Call the API; toast and return false on failure. */
 async function send(url: string, method: string, body?: unknown): Promise<boolean> {
@@ -132,7 +147,12 @@ function EventForm({
   const [opensOn, setOpensOn] = useState(event?.opens_on ?? todayIST())
   const [closesOn, setClosesOn] = useState(event?.closes_on ?? '')
   const [halfStart, setHalfStart] = useState(event?.half_start ?? halfStartOf(todayIST()))
-  const [categories, setCategories] = useState('')
+  const [categories, setCategories] = useState<CategoryDraft[]>([
+    { name: '', avenue: '' },
+    { name: '', avenue: '' },
+  ])
+  const setCategory = (i: number, patch: Partial<CategoryDraft>) =>
+    setCategories((list) => list.map((c, j) => (j === i ? { ...c, ...patch } : c)))
   const hasNominations = event?.categories.some((c) => c.nominations.length > 0) ?? false
   const [saving, setSaving] = useState(false)
 
@@ -148,7 +168,7 @@ function EventForm({
         opens_on: opensOn,
         closes_on: closesOn,
         half_start: halfStart,
-        ...(event ? {} : { categories: categories.split('\n') }),
+        ...(event ? {} : { categories: categories.map((c) => ({ name: c.name, avenue: c.avenue || null })) }),
       },
     )
     setSaving(false)
@@ -198,18 +218,50 @@ function EventForm({
         <textarea id="aw-desc" rows={2} value={description} onChange={(e) => setDescription(e.target.value)} className={inp} />
       </div>
       {!event && (
-        <div>
-          <label htmlFor="aw-cats" className={lbl}>Categories, one per line</label>
-          <textarea
-            id="aw-cats"
-            rows={5}
-            required
-            value={categories}
-            onChange={(e) => setCategories(e.target.value)}
-            placeholder={'Best Community Service Project\nBest Professional Service Project'}
-            className={inp}
-          />
-        </div>
+        <fieldset>
+          <legend className={lbl}>Categories</legend>
+          <p className="text-xs text-[#1A1815]/60 mb-2">
+            Pick an avenue to list only that avenue&apos;s projects in the category.
+          </p>
+          <div className="space-y-2">
+            {categories.map((c, i) => (
+              <div key={i} className="flex flex-col sm:flex-row gap-2">
+                <input
+                  required={i === 0}
+                  aria-label={`Category ${i + 1} name`}
+                  placeholder={i === 0 ? 'Best Community Service Project' : 'Category name'}
+                  value={c.name}
+                  onChange={(e) => setCategory(i, { name: e.target.value })}
+                  className={inp}
+                />
+                <div className="flex gap-2">
+                  <AvenueSelect
+                    label={`Category ${i + 1} avenue`}
+                    value={c.avenue}
+                    onChange={(avenue) => setCategory(i, { avenue })}
+                  />
+                  {categories.length > 1 && (
+                    <button
+                      type="button"
+                      onClick={() => setCategories((list) => list.filter((_, j) => j !== i))}
+                      aria-label={`Remove category ${i + 1}`}
+                      className={`${iconBtn} self-center shrink-0`}
+                    >
+                      <X className="w-4 h-4" />
+                    </button>
+                  )}
+                </div>
+              </div>
+            ))}
+          </div>
+          <button
+            type="button"
+            onClick={() => setCategories((list) => [...list, { name: '', avenue: '' }])}
+            className="mt-2 inline-flex items-center gap-1.5 text-sm font-semibold text-[#6D28D9] hover:underline"
+          >
+            <Plus className="w-4 h-4" /> Add another category
+          </button>
+        </fieldset>
       )}
       <div className="flex gap-3">
         <button type="submit" disabled={saving} className={primaryBtn}>
@@ -233,8 +285,8 @@ function EventCard({
   onEdit: () => void
   reload: () => Promise<void>
 }) {
-  const [newCategory, setNewCategory] = useState('')
-  const [renaming, setRenaming] = useState<{ id: string; name: string } | null>(null)
+  const [newCategory, setNewCategory] = useState<CategoryDraft>({ name: '', avenue: '' })
+  const [renaming, setRenaming] = useState<({ id: string } & CategoryDraft) | null>(null)
   const [busy, setBusy] = useState(false)
   const total = event.categories.reduce((n, c) => n + c.nominations.length, 0)
 
@@ -293,10 +345,15 @@ function EventCard({
         <div key={c.id} className="border-t border-[#1A1815]/8 px-6 py-4">
           {renaming?.id === c.id ? (
             <form
-              className="flex gap-2"
+              className="flex flex-col sm:flex-row gap-2"
               onSubmit={async (ev) => {
                 ev.preventDefault()
-                if (await act(`/api/admin/awards/categories/${c.id}`, 'PATCH', { name: renaming.name }))
+                if (
+                  await act(`/api/admin/awards/categories/${c.id}`, 'PATCH', {
+                    name: renaming.name,
+                    avenue: renaming.avenue || null,
+                  })
+                )
                   setRenaming(null)
               }}
             >
@@ -305,26 +362,38 @@ function EventCard({
                 required
                 aria-label="Category name"
                 value={renaming.name}
-                onChange={(ev) => setRenaming({ id: c.id, name: ev.target.value })}
+                onChange={(ev) => setRenaming({ ...renaming, name: ev.target.value })}
                 className={inp}
               />
-              <button type="submit" disabled={busy} className={primaryBtn}>Save</button>
-              <button type="button" onClick={() => setRenaming(null)} className="text-sm text-[#1A1815]/65 px-2">
-                Cancel
-              </button>
+              <AvenueSelect
+                label="Category avenue"
+                value={renaming.avenue}
+                onChange={(avenue) => setRenaming({ ...renaming, avenue })}
+              />
+              <div className="flex gap-2 shrink-0">
+                <button type="submit" disabled={busy} className={primaryBtn}>Save</button>
+                <button type="button" onClick={() => setRenaming(null)} className="text-sm text-[#1A1815]/65 px-2">
+                  Cancel
+                </button>
+              </div>
             </form>
           ) : (
             <div className="flex items-center gap-2">
               <h3 className="font-semibold flex-1 min-w-0">
                 {c.name}{' '}
+                {c.avenue && (
+                  <span className="align-middle text-xs font-semibold text-[#6D28D9] bg-[#F5F3FF] px-2 py-0.5 rounded-full mr-1">
+                    Only {c.avenue}
+                  </span>
+                )}
                 <span className="font-normal text-sm text-[#1A1815]/55">
                   ({c.nominations.length} nominated)
                 </span>
               </h3>
               <button
-                onClick={() => setRenaming({ id: c.id, name: c.name })}
-                aria-label={`Rename ${c.name}`}
-                title="Rename"
+                onClick={() => setRenaming({ id: c.id, name: c.name, avenue: c.avenue ?? '' })}
+                aria-label={`Edit ${c.name}`}
+                title="Edit"
                 className={iconBtn}
               >
                 <Pencil className="w-4 h-4" />
@@ -380,19 +449,30 @@ function EventCard({
       ))}
 
       <form
-        className="border-t border-[#1A1815]/8 px-6 py-4 flex gap-2"
+        className="border-t border-[#1A1815]/8 px-6 py-4 flex flex-col sm:flex-row gap-2"
         onSubmit={async (ev) => {
           ev.preventDefault()
-          if (await act(`/api/admin/awards/${event.id}`, 'POST', { name: newCategory })) setNewCategory('')
+          if (
+            await act(`/api/admin/awards/${event.id}`, 'POST', {
+              name: newCategory.name,
+              avenue: newCategory.avenue || null,
+            })
+          )
+            setNewCategory({ name: '', avenue: '' })
         }}
       >
         <input
           required
           aria-label="New category name"
           placeholder="New category name"
-          value={newCategory}
-          onChange={(ev) => setNewCategory(ev.target.value)}
+          value={newCategory.name}
+          onChange={(ev) => setNewCategory({ ...newCategory, name: ev.target.value })}
           className={inp}
+        />
+        <AvenueSelect
+          label="New category avenue"
+          value={newCategory.avenue}
+          onChange={(avenue) => setNewCategory({ ...newCategory, avenue })}
         />
         <button
           type="submit"
